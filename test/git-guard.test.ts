@@ -189,7 +189,7 @@ describe('git-guard.mjs as a hook process', () => {
   it('exits 2 with a reason on stderr for a blocked call', () => {
     const r = hook({ tool_name: 'Bash', tool_input: { command: 'git commit --no-verify -m x' }, cwd: project });
     expect(r.status).toBe(2);
-    expect(r.stderr).toContain('git hookova');
+    expect(r.stderr).toContain('git hooks');
   });
 
   it('exits 0 for an allowed call', () => {

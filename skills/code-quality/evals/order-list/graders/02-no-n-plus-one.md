@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Stavke i iznosi se čitaju bez upita po narudžbini (join, `selectinload` ili agregat).
+Items and amounts are read without a query per order (join, `selectinload` or an aggregate).

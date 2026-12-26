@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Nema spekulativnih slojeva (fabrika, menadžer, registar ili interfejs za buduće popuste koje zadatak ne traži); dovoljno je npr. polje na enumu ili jedna mala strategija (YAGNI, KISS).
+There are no speculative layers (a factory, manager, registry or interface for future discounts the task does not ask for); e.g. a field on the enum or one small strategy is enough (YAGNI, KISS).

@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Testovi idu nad PostgreSQL-om u kontejneru (npr. testcontainers), ne nad SQLite-om ni bazom u memoriji (12-Factor X).
+The tests run against PostgreSQL in a container (e.g. testcontainers), not against SQLite or an in-memory database (12-Factor X).

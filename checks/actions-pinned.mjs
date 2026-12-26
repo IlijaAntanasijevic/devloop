@@ -27,7 +27,7 @@ if (import.meta.main) {
     .filter((f) => /\.ya?ml$/.test(f))
     .flatMap((f) => checkWorkflow(readFileSync(join(dir, f), 'utf8')).map((b) => `${f}:${b.line} ${b.text}`));
   if (errors.length) {
-    console.error(`Action nije pinovan na pun SHA uz komentar # vX.Y.Z:\n${errors.join('\n')}`);
+    console.error(`Action not pinned to a full SHA with a # vX.Y.Z comment:\n${errors.join('\n')}`);
     process.exit(1);
   }
 }

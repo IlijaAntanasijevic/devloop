@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: seat-booking
 expected_outcome: |
-  Dva istovremena zahteva ne uzmu isto sedište (ASVS V2.3.4); rezervacija je jedna transakcija, a mail ide posle commit-a (ASVS V2.3.3).
-  Ponovljen zahtev ne pravi duplikat, zauzeto sedište je očekivana greška sa kodom,
-  ruta samo prevodi zahtev, a test sa dva istovremena zahteva postoji.
+  Two simultaneous requests do not take the same seat (ASVS V2.3.4); a booking is one transaction, and mail goes after the commit (ASVS V2.3.3).
+  A repeated request makes no duplicate, a taken seat is an expected error with a code,
+  the route only translates the request, and there is a test with two simultaneous requests.

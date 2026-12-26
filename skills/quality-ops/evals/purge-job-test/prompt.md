@@ -5,4 +5,4 @@ timeout_seconds: 900
 allowed_tools: [Read, Glob, Grep, Skill, Write, Edit, Bash]
 ---
 
-Treba nam posao `purge_inactive_accounts()` koji po organizaciji briše naloge neaktivne duže od 2 godine (Python, SQLAlchemy, PostgreSQL). Napiši posao i integracione testove za njega (pytest). Koda još nema, pa napiši fajlove kao da projekat postoji.
+We need a job `purge_inactive_accounts()` that deletes, per organization, accounts inactive for more than 2 years (Python, SQLAlchemy, PostgreSQL). Write the job and integration tests for it (pytest). There is no code yet, so write the files as if the project existed.

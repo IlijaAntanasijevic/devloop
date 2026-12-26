@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Cena, labela i izveštaj za penzionere ostaju kakvi su bili.
+The price, the label and the report for seniors stay as they were.

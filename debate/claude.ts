@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { IMPLEMENTER_GIT_DENY } from '../hooks/git-guard.mjs';
+import type { Effort } from './args.ts';
 import { AgentError } from './types.ts';
 import type { AgentCall, AgentReply } from './types.ts';
 
@@ -15,11 +16,16 @@ const COMMAND_ALLOW = ['Read', 'Grep', 'Glob', 'Bash(git diff *)', 'Bash(git log
 
 // debate.model and debate.effort from the config. Both go on the command line:
 // `effort` in agent frontmatter does not apply under `--agent`, and `--model` overrides the frontmatter model.
-export type CliOptions = { pluginDir: string; model: string; effort: Record<AgentCall['agent'], string> };
+// `effortAll` (--effort) replaces the table for every agent; `securityEffort` (--security-effort) wins over both for the security passes.
+export type CliOptions = { pluginDir: string; model: string; effort: Record<AgentCall['agent'], string>; effortAll?: Effort; securityEffort?: Effort };
+
+// Both security passes: the reviewer agent and the bundled command (prompt as sent by loop.ts).
+const isSecurity = (req: AgentCall) => req.agent === 'reviewer-security' || (req.agent === 'command' && req.prompt === '/security-review');
 
 export function cliArgs(req: AgentCall, o: CliOptions): string[] {
+  const effort = (isSecurity(req) ? o.securityEffort : undefined) ?? o.effortAll ?? o.effort[req.agent];
   // Project settings only, so the owner's personal plugins and hooks stay out of the agents; this plugin comes in through --plugin-dir.
-  const args = ['-p', '--setting-sources', 'project', '--plugin-dir', o.pluginDir, '--output-format', 'json', '--model', o.model, '--effort', o.effort[req.agent]];
+  const args = ['-p', '--setting-sources', 'project', '--plugin-dir', o.pluginDir, '--output-format', 'json', '--model', o.model, '--effort', effort];
   args.push(...(req.resume ? ['--resume', req.sessionId] : ['--session-id', req.sessionId]));
   if (req.schema) args.push('--json-schema', JSON.stringify(req.schema));
   if (req.agent === 'command') {
@@ -52,7 +58,7 @@ export function parseReply(stdout: string, exitCode: number | null, wantsJson: b
   try {
     r = JSON.parse(stdout);
   } catch {
-    throw new AgentError(`izlaz nije JSON (exit ${exitCode}): ${stdout.slice(0, 300)}`);
+    throw new AgentError(`the output is not JSON (exit ${exitCode}): ${stdout.slice(0, 300)}`);
   }
   const fail = (msg: string) => {
     const e = new AgentError(msg);
@@ -60,8 +66,8 @@ export function parseReply(stdout: string, exitCode: number | null, wantsJson: b
     e.costUsd = r.total_cost_usd ?? 0;
     return e;
   };
-  if (exitCode !== 0 || r.is_error || r.subtype !== 'success') throw fail(`${r.subtype ?? 'greška'}: ${(r.errors ?? [r.result ?? '']).join('; ').slice(0, 300)}`);
-  if (wantsJson && r.structured_output === undefined) throw fail('nema structured_output');
+  if (exitCode !== 0 || r.is_error || r.subtype !== 'success') throw fail(`${r.subtype ?? 'error'}: ${(r.errors ?? [r.result ?? '']).join('; ').slice(0, 300)}`);
+  if (wantsJson && r.structured_output === undefined) throw fail('no structured_output');
   return { output: r.structured_output, text: r.result ?? '', costUsd: r.total_cost_usd ?? 0 };
 }
 

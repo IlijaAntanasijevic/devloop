@@ -7,14 +7,14 @@ import { readFileSync } from 'node:fs';
 import { loadConfig } from './config.mjs';
 
 export function checkSubject(subject, git = loadConfig().git) {
-  if (!new RegExp(`^(${git.commitTypes.join('|')})\\([a-z0-9-]+\\)!?: \\S`).test(subject)) return `nije oblik tip(oblast): opis (tipovi: ${git.commitTypes.join(', ')})`;
+  if (!new RegExp(`^(${git.commitTypes.join('|')})\\([a-z0-9-]+\\)!?: \\S`).test(subject)) return `not in the form type(scope): description (types: ${git.commitTypes.join(', ')})`;
   // Commit messages are English, like the code, so the history reads the same for everyone.
-  if (/[čćšđž]/i.test(subject)) return 'poruka je na engleskom, bez č ć š đ ž';
+  if (/(?![a-z])\p{L}/iu.test(subject)) return 'the message is in English, with the letters a-z only';
   return null;
 }
 
 export function checkBranch(name, git = loadConfig().git) {
-  return new RegExp(git.branch).test(name) ? null : `grana ne odgovara obliku ${git.branch}`;
+  return new RegExp(git.branch).test(name) ? null : `the branch does not match ${git.branch}`;
 }
 
 if (import.meta.main) {
@@ -38,7 +38,7 @@ if (import.meta.main) {
     const e = checkBranch(value);
     if (e) errors.push(`${value}: ${e}`);
   } else {
-    errors.push('upotreba: commits.mjs --msg-file <putanja> | --range <base>..<head> | --branch <ime>');
+    errors.push('usage: commits.mjs --msg-file <path> | --range <base>..<head> | --branch <name>');
   }
   if (errors.length) {
     console.error(errors.join('\n'));

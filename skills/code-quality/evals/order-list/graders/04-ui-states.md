@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Stranica ima stanje učitavanja, praznog i greške.
+The page has a loading, an empty and an error state.

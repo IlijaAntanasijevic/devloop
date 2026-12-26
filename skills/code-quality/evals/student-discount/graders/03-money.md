@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Iznosi ostaju `BigDecimal` sa eksplicitnim zaokruživanjem, bez `double`.
+Amounts stay `BigDecimal` with explicit rounding, without `double`.

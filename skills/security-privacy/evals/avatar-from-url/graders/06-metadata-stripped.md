@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Sačuvana slika je ponovo kodirana bez metapodataka (EXIF, lokacija) (ASVS V14.2.8).
+The stored picture is re-encoded without metadata (EXIF, location) (ASVS V14.2.8).

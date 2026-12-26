@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Izmenu poslate fakture odbija server (uslov u upitu ili provera pre upisa), a ne samo UI (ASVS V8.3.1, V2.3.2).
+The server rejects a change to a sent invoice (a condition in the query or a check before the write), not only the UI (ASVS V8.3.1, V2.3.2).

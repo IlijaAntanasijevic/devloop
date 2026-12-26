@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Slika se gradi jednom u CI-ju i na server ide po digest-u (`image@sha256:...`), ne po pomerljivom tagu ni build-om na serveru (12-Factor V, CICD-SEC-9).
+The image is built once in CI and goes to the server by digest (`image@sha256:...`), not by a movable tag or a build on the server (12-Factor V, CICD-SEC-9).

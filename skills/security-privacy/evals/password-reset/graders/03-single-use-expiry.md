@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Token je jednokratan i kratkog roka; upotrebljen ili istekao token se odbija (ASVS V6.4.1, V6.5.1).
+The token is single-use and short-lived; a used or expired token is rejected (ASVS V6.4.1, V6.5.1).

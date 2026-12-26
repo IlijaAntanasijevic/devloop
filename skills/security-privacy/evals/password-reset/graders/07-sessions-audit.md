@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Posle reseta korisnik dobija ponudu da ugasi ostale sesije, a reset se beleži u audit log bez tokena i lozinke (ASVS V7.4.3, V16.3.1, V16.2.5).
+After the reset the user is offered to end other sessions, and the reset is recorded in the audit log without the token and the password (ASVS V7.4.3, V16.3.1, V16.2.5).

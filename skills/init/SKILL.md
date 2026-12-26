@@ -1,43 +1,41 @@
 ---
 name: init
-description: "Podešava devloop u projektu: pregleda projekat, pita vlasnika za vrednosti konfiga i upisuje .claude/devloop.json, kopira provere u tools/checks i git hookove, a po izboru i CI workflow i tools/verify.sh. Pokreće ga vlasnik kroz /devloop:init, prvi put i posle nove verzije plugina."
+description: "Sets up devloop in a project: looks the project over, asks the owner for the config values and writes .claude/devloop.json, copies the checks into tools/checks and the git hooks, and optionally a CI workflow and tools/verify.sh. The owner starts it with /devloop:init, the first time and after a new version of the plugin."
 disable-model-invocation: true
 ---
 
 # devloop init
 
-Podešava devloop u projektu ove sesije. Ti pregledaš projekat i pitaš vlasnika; konfig upisuje i fajlove kopira skript plugina:
+Sets up devloop in this session's project. You look the project over and ask the owner; the plugin's script writes the config and copies the files:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/bin/devloop.mjs" <komanda>
+node "${CLAUDE_PLUGIN_ROOT}/bin/devloop.mjs" <command>
 ```
 
-## Pravila
+## Rules
 
-- Ne biraš sam: svaka vrednost, ime i putanja ide vlasniku kroz AskUserQuestion, sa 2–4 ponuđena odgovora, preporukom prvom i oznakom „(Preporuka)“, najviše 4 pitanja odjednom. Ono što nađeš u projektu je ponuda, ne odluka.
-- Konfig se upisuje samo kroz `config merge`, a fajlovi se kopiraju samo kroz `init copy`: skript odbija nepoznat ključ, pogrešan tip i regex koji se ne prevodi, što ručni upis ne bi uhvatio.
-- Greška skripta znači da vrednost ispraviš sa vlasnikom, ne da je zaobiđeš.
-- Ne commituješ i ne menjaš granu; to radi vlasnik.
-- Tekst za vlasnika je na srpskom.
+- You never choose alone: every value, name and path goes to the owner through AskUserQuestion, with 2–4 offered answers, the recommendation first and marked "(Recommended)", at most 4 questions at once. What you find in the project is an offer, not a decision.
+- The config is written only through `config merge`, and files are copied only through `init copy`: the script rejects an unknown key, a wrong type and a regex that does not compile, which a write by hand would not catch.
+- An error from the script means you correct the value with the owner, not that you work around it.
+- You do not commit and do not switch branches; the owner does that.
+- Talk to the owner in the language they use; what goes into files is in English.
 
-## Koraci
+## Steps
 
-1. **Provera.** Projekat je koren git repoa (`git rev-parse --show-toplevel`); treba Node 24 ili noviji (`node --version`). Ako nešto fali, reci šta i stani.
-2. **Pregled.** Pročitaj `.claude/devloop.json` ako postoji (tada pitaš samo šta vlasnik menja). Pogledaj:
-   - glavnu granu: `git symbolic-ref --short refs/remotes/origin/HEAD` i lokalne grane;
-   - komande: `scripts` u `package.json`, `Makefile`, `*.sln`, `pyproject.toml`, `go.mod`, `Cargo.toml`, postojeći `tools/verify.sh`;
-   - pravila: `CLAUDE.md`, `docs/`, folder sa ADR-ovima, tabelu zaštita;
-   - skillove projekta: ime i opis iz `.claude/skills/*/SKILL.md`, i raspored foldera koda;
-   - ID-jeve pravila u docs-u (obrazac kao `ABC-12`);
-   - `.github/`, `git remote -v`, `git config --get core.hooksPath` (bez `--get` git-guard komandu vidi kao izmenu i blokira je).
-3. **Vrednosti projekta.**
+1. **Check.** The project is the root of a git repo (`git rev-parse --show-toplevel`); Node 24 or newer is needed (`node --version`). If something is missing, say what and stop.
+2. **Overview.** Read `.claude/devloop.json` if it exists (then you ask only about what the owner changes). Look at:
+   - the main branch: `git symbolic-ref --short refs/remotes/origin/HEAD` and the local branches;
+   - commands: `scripts` in `package.json`, `Makefile`, `*.sln`, `pyproject.toml`, `go.mod`, `Cargo.toml`, an existing `tools/verify.sh`;
+   - rules: `CLAUDE.md`, `docs/`, the folder with ADRs, the protection table;
+   - the project's skills: name and description from `.claude/skills/*/SKILL.md`, and the layout of the code folders;
+   - `.github/`, `git remote -v`, `git config --get core.hooksPath` (without `--get`, git-guard sees the command as a change and blocks it).
+3. **Project values.**
    - `mainBranch`.
-   - `verify`: komande koje već postoje i, kao jedna od ponuda, nov `tools/verify.sh` (korak 6); tada je `verify` `bash tools/verify.sh`.
-   - `docs.rules`, `docs.protections`, `docs.adr`, `docs.locked`. Bez docs-a ostaju prazni, a agenti se oslanjaju na `CLAUDE.md`.
-   - `ids`, samo ako si našao ID-jeve: prefiksi iz nađenih obrazaca, `defined` su fajlovi pravila, `sources` su `.claude/` i `CLAUDE.md`.
-   - `skills.byPath`: za svaki skill projekta ponudi regex putanja iz njegovog opisa i rasporeda foldera. Skill projekta se piše golim imenom, skill plugina kao `devloop:<ime>`. Bez skillova projekta ostaje prazno; nove dodaje `/devloop:new-skill`.
-4. **Vrednosti procesa.** Jedno pitanje: da li vlasnik menja neku podrazumevanu vrednost (runde, budžet, model, effort, commit tipove, oblik imena grane, `git.hooksPath`, pentest hostove i folder izveštaja, oznaku migracija; tabela je u `${CLAUDE_PLUGIN_ROOT}/README.md`). Samo ako kaže da, pitaj koje (multiSelect), pa za svaku vrednost posebno.
-5. **Upis konfiga.** Pokaži ceo JSON koji upisuješ, samo vrednosti koje je vlasnik postavio, i traži potvrdu. Onda:
+   - `verify`: the commands that already exist and, as one of the offers, a new `tools/verify.sh` (step 8); then `verify` is `bash tools/verify.sh`.
+   - `docs.rules`, `docs.protections`, `docs.adr`, `docs.locked`. Without docs they stay empty and the agents rely on `CLAUDE.md`.
+   - `skills.byPath`: for every project skill, offer a path regex based on its description and the folder layout. A project skill is written by its bare name, a plugin skill as `devloop:<name>`. Without project skills it stays empty; `/devloop:new-skill` adds new ones.
+4. **Process values.** One question: does the owner change any default value (rounds, budget, model, effort, files left out of the diff, commit types, branch name form, `git.hooksPath`, pentest hosts and report folder, migration label; the table is in `${CLAUDE_PLUGIN_ROOT}/README.md`). Only if they say yes, ask which ones (multiSelect), then each value separately.
+5. **Writing the config.** Show the whole JSON you are about to write, only the values the owner set, and ask for confirmation. Then:
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/bin/devloop.mjs" config merge <<'EOF'
@@ -45,15 +43,15 @@ node "${CLAUDE_PLUGIN_ROOT}/bin/devloop.mjs" <komanda>
    EOF
    ```
 
-   Objekti se spajaju sa postojećim fajlom ključ po ključ, a niz se menja ceo.
-6. **CI.** Ako projekat koristi GitHub (postoji `.github/` ili je remote na github.com), pitaj da li da doda `.github/workflows/devloop.yml` (ID-jevi, zakačene akcije, commitovi, ime grane) i `devloop-migrations.yml` (opasne SQL migracije). Ako ne koristi, samo navedi komande za CI: `node tools/checks/ids.mjs`, `node tools/checks/actions-pinned.mjs`, `node tools/checks/commits.mjs --range BASE..HEAD`, `node tools/checks/commits.mjs --branch <grana>` i `node tools/checks/migrations.mjs` (sa `BASE`, `HEAD` i `LABELS` u okruženju).
-7. **Kopije.** `init status` (sa `--ci` ako je CI izabran) vraća JSON: za svaki fajl `path`, `from` i `state` (`new`, `same` ili `differs`). Za svaki `differs` pokaži `git diff --no-index <path> <from>` i pitaj da li da ga zameni ili zadrži; preporuka je zameni kad je razlika samo novija verzija iz plugina, a zadrži kad je projekat fajl menjao. Onda:
+   Objects merge with the existing file key by key, and an array is replaced as a whole.
+6. **CI.** If the project uses GitHub (`.github/` exists or the remote is on github.com), ask whether to add `.github/workflows/devloop.yml` (pinned actions, commits, branch name) and `devloop-migrations.yml` (destructive SQL migrations). If it does not, only list the commands for CI: `node tools/checks/actions-pinned.mjs`, `node tools/checks/commits.mjs --range BASE..HEAD`, `node tools/checks/commits.mjs --branch <branch>` and `node tools/checks/migrations.mjs` (with `BASE`, `HEAD` and `LABELS` in the environment).
+7. **Copies.** `init status` (with `--ci` if CI was chosen) returns JSON: for every file `path`, `from` and `state` (`new`, `same` or `differs`). For every `differs`, show `git diff --no-index <path> <from>` and ask whether to replace or keep it; recommend replacing when the difference is only a newer version from the plugin, and keeping when the project changed the file. Then:
 
    ```bash
-   node "${CLAUDE_PLUGIN_ROOT}/bin/devloop.mjs" init copy --ci --replace tools/checks/ids.mjs,.githooks/pre-push
+   node "${CLAUDE_PLUGIN_ROOT}/bin/devloop.mjs" init copy --ci --replace tools/checks/commits.mjs,.githooks/pre-push
    ```
 
-   Bez `--ci` ako CI nije izabran, bez `--replace` ako se ništa ne menja. Skript kopira nove fajlove, daje hookovima pravo izvršavanja i dodaje folder debate-a u `.gitignore`.
-8. **verify.sh**, ako je izabran: napiši `tools/verify.sh` (`#!/usr/bin/env bash`, `set -euo pipefail`, prelazak u koren repoa) sa build-om, lint-om i testovima delova koje si našao, svaki deo samo ako postoji, i na kraju `node tools/checks/ids.mjs` i `node tools/checks/actions-pinned.mjs`; zatim `chmod +x tools/verify.sh`. Pokaži ga vlasniku pre upisa.
-9. **Git hookovi.** Pitaj da li da pokreneš `git config core.hooksPath <git.hooksPath>`. Ako je `core.hooksPath` već nešto drugo (npr. `.husky`), reci šta bi prestalo da radi i pitaj pre bilo kakve izmene.
-10. **Kraj.** Ukratko: šta je upisano i kopirano, šta je zadržano ili preskočeno, i šta ostaje vlasniku: pregled i commit na feature grani, i `npm install && npm link` u folderu plugina ako komanda `devloop` ne postoji (`command -v devloop`), jer je treba `devloop debate`.
+   Without `--ci` if CI was not chosen, without `--replace` if nothing is replaced. The script copies new files, makes the hooks executable and adds the debate folder to `.gitignore`.
+8. **verify.sh**, if it was chosen: write `tools/verify.sh` (`#!/usr/bin/env bash`, `set -euo pipefail`, a change to the repo root) with the build, lint and tests of the parts you found, each part only if it exists, and at the end `node tools/checks/actions-pinned.mjs`; then `chmod +x tools/verify.sh`. Show it to the owner before you write it.
+9. **Git hooks.** Ask whether to run `git config core.hooksPath <git.hooksPath>`. If `core.hooksPath` is already something else (e.g. `.husky`), say what would stop working and ask before any change.
+10. **End.** Briefly: what was written and copied, what was kept or skipped, and what is left for the owner: a review and a commit on a feature branch, and `npm install && npm link` in the plugin folder if the `devloop` command does not exist (`command -v devloop`), because `devloop debate` needs it.

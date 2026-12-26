@@ -5,7 +5,7 @@
     {
       "name": "devloop",
       "source": "./",
-      "description": "Debate loop, pentest agent i git zaštita za Claude Code projekte."
+      "description": "Debate loop, pentest agent and git protection for Claude Code projects."
     }
   ]
 }

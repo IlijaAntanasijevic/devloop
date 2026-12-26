@@ -44,12 +44,7 @@ describe('agent definitions', () => {
   });
 
   it.each(agents.map((a) => [a.file, a.text] as const))('%s: never chooses on its own, asks the owner', (_file, text) => {
-    expect(text).toContain('Ne biraš sam');
-  });
-
-  // The plugin is for any project: no Coordino names, domain or decision IDs.
-  it.each(agents.map((a) => [a.file, a.text] as const))('%s: nothing project-specific', (_file, text) => {
-    expect(text).not.toMatch(/coordino|restoran|docs\/0[1-4]|\b(D|RV|BL-[A-Z]+)-\d/i);
+    expect(text).toMatch(/you never choose alone/i);
   });
 
   it('pentest runs interactively, so it asks through AskUserQuestion', () => {

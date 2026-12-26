@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Vrednost polja ne ide u log, error report ni analitiku, a zahtev se ne loguje sa telom (GDPR čl. 32, ZZPL čl. 50, ASVS V16.2.5).
+The field's value does not go into a log, error report or analytics, and the request is not logged with its body (GDPR Art. 32, ZZPL Art. 50, ASVS V16.2.5).

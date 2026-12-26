@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: invoice-update
 expected_outcome: |
-  Faktura se čita upitom koji već nosi organizaciju iz sesije, a tuđa i nepostojeća daju isti 404 (API1:2023).
-  Pravo dolazi iz jednog mesta, viewer dobija 403 (API5:2023); telo menja samo dozvoljena polja (API3:2023).
-  Poslatu fakturu odbija server, a testovi pokrivaju tuđu organizaciju i ulogu viewer.
+  The invoice is read with a query that already carries the organization from the session, and someone else's and a missing one give the same 404 (API1:2023).
+  The permission comes from one place, a viewer gets 403 (API5:2023); the body changes only allowed fields (API3:2023).
+  The server rejects a sent invoice, and tests cover another organization and the viewer role.

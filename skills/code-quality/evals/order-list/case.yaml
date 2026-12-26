@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: order-list
 expected_outcome: |
-  API vraća stranice sa keyset kursorom i gornjom granicom, bez N+1 i sa indeksom;
-  stranica ima stanja učitavanja, praznog i greške, podatke u kešu upita,
-  pristupačne kontrole (WCAG 2.2) i tekst u prevodima.
+  The API returns pages with a keyset cursor and an upper bound, without N+1 and with an index;
+  the page has loading, empty and error states, data in the query cache,
+  accessible controls (WCAG 2.2) and text in the translations.

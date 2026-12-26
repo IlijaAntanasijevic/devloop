@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: go-deploy
 expected_outcome: |
-  Slika se gradi jednom i ide po digest-u na tag, sa health-gate-om i rollback-om (12-Factor V, CICD-SEC-9).
-  Kontejner je ne-root sa limitima, konfiguracija iz okruženja uz fail fast,
-  health live i ready, uredno gašenje i strukturisani logovi.
+  The image is built once and goes by digest on a tag, with a health gate and a rollback (12-Factor V, CICD-SEC-9).
+  The container is non-root with limits, configuration comes from the environment with fail fast,
+  health live and ready, a clean shutdown and structured logs.

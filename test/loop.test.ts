@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { newState, progress, runDebate, statusLine, totalCost } from '../debate/loop.ts';
-import { renderReport } from '../debate/report.ts';
+import { DEFAULTS } from '../checks/config.mjs';
+import { commitMessage, newState, progress, runDebate, statusLine, totalCost } from '../debate/loop.ts';
+import { nextSteps, renderReport } from '../debate/report.ts';
 import type { State } from '../debate/types.ts';
 import { agentError, agentsOf, asking, decision, finding, impl, judgement, makeDeps, named, ok, review } from './harness.ts';
 import type { Opts } from './harness.ts';
 
-const PATHS = ['backend/src/Coordino.Api/Endpoints/A.cs'];
+const PATHS = ['backend/src/Api/Endpoints/A.cs'];
 const IMPL = 'implementer';
 const CRITIC = 'critic';
 const SEC = 'reviewer-security';
@@ -22,7 +23,7 @@ async function run(opts: Opts = {}, state: State = newState('PLAN', 'feat/x')) {
 const stubborn = (...ids: string[]) => () => ok(review(...ids.map((id) => finding(id, true))));
 
 describe('limits and project from the config', () => {
-  it('defaults to 3 rounds, a 30 $ budget step and no Projekat block', () => {
+  it('defaults to 3 rounds, a 30 $ budget step and no Project block', () => {
     const s = newState('p', 'b');
     expect(s).toMatchObject({ maxRounds: 3, budgetStepUsd: 30, nextBudgetAskUsd: 30, project: '' });
   });
@@ -30,7 +31,7 @@ describe('limits and project from the config', () => {
   it('a 2-round limit asks after round 2 and names it in the status line', async () => {
     const r = await run({ agents: { [CRITIC]: stubborn('C-1') }, asks: ['s'] }, newState('PLAN', 'feat/x', { maxRounds: 2 }));
     expect(named(r.calls, CRITIC)).toHaveLength(2);
-    expect(r.logs[0]).toContain('runda 1 od najviše 2');
+    expect(r.logs[0]).toContain('round 1 of at most 2');
   });
 
   it('a 10 $ budget step asks at 10', async () => {
@@ -38,9 +39,9 @@ describe('limits and project from the config', () => {
     expect(r.questions[0].question).toContain('10.00');
   });
 
-  it('the Projekat block goes with the plan into the first message of each session, not into later ones', async () => {
+  it('the Project block goes with the plan into the first message of each session, not into later ones', async () => {
     const r = await run({}, newState('PLAN', 'feat/x', { project: 'PROJECT-FACTS' }));
-    for (const agent of [IMPL, CRITIC, SEC, ARCH]) expect(named(r.calls, agent)[0].prompt).toContain('## Projekat\n\nPROJECT-FACTS');
+    for (const agent of [IMPL, CRITIC, SEC, ARCH]) expect(named(r.calls, agent)[0].prompt).toContain('## Project\n\nPROJECT-FACTS');
     expect(named(r.calls, IMPL)[1].prompt).not.toContain('PROJECT-FACTS');
   });
 
@@ -100,7 +101,7 @@ describe('round limit (max 3 rounds per phase)', () => {
     expect(named(r.calls, CRITIC)).toHaveLength(3);
     expect(r.events.slice(-2)).toEqual([`call:${CRITIC}`, 'ask']);
     expect(r.questions).toHaveLength(1);
-    expect(Object.keys(r.questions[0].choices)).toEqual(['r', 'o', 's']);
+    expect(Object.keys(r.questions[0].choices)).toEqual(['r', 'd', 's']);
     expect(r.questions[0].question).toContain('C-1');
     expect(r.state.phase).toBe('stopped');
     expect(r.state.stopReason).toContain('C-1');
@@ -108,8 +109,8 @@ describe('round limit (max 3 rounds per phase)', () => {
     expect(named(r.calls, SEC)).toHaveLength(0);
   });
 
-  it("'o' dismisses the finding: review starts and the id is never passed again", async () => {
-    const r = await run({ agents: { [CRITIC]: stubborn('C-1') }, asks: ['o'] });
+  it("'d' dismisses the finding: review starts and the id is never passed again", async () => {
+    const r = await run({ agents: { [CRITIC]: stubborn('C-1') }, asks: ['d'] });
     expect(r.state.owner).toEqual([expect.objectContaining({ id: 'C-1', choice: 'dismiss' })]);
     expect(r.state.phase).toBe('done');
     expect(named(r.calls, CRITIC)).toHaveLength(3);
@@ -131,7 +132,7 @@ describe('round limit (max 3 rounds per phase)', () => {
   });
 
   it('decides per finding: a dismissed one is filtered out of later prompts, a retried one stays', async () => {
-    const r = await run({ agents: { [CRITIC]: stubborn('C-1', 'C-2') }, asks: ['o', 'r', 's'] });
+    const r = await run({ agents: { [CRITIC]: stubborn('C-1', 'C-2') }, asks: ['d', 'r', 's'] });
     expect(r.questions).toHaveLength(3);
     expect(r.questions[0].question).toContain('C-1');
     expect(r.questions[1].question).toContain('C-2');
@@ -232,7 +233,7 @@ describe('verify gates the review', () => {
   it('verify green in round 2: the fix prompt carries the red output and review starts only afterwards', async () => {
     const r = await run({ verify: [false, true] });
     const impls = named(r.calls, IMPL);
-    expect(impls[2].prompt).toContain('CRVENO');
+    expect(impls[2].prompt).toContain('Verify: RED');
     expect(impls[2].prompt).toContain('RED-OUT');
     const secAt = r.events.indexOf(`call:${SEC}`);
     const verifiesBefore = r.events.slice(0, secAt).filter((e) => e === 'verify').length;
@@ -263,10 +264,10 @@ describe('tools phase', () => {
 });
 
 describe('agent errors', () => {
-  it("critic error: asks p/s, 'p' retries the same call with the same session", async () => {
-    const r = await run({ agents: { [CRITIC]: [agentError('no json'), ok(review())] }, asks: ['p'] });
+  it("critic error: asks r/s, 'r' retries the same call with the same session", async () => {
+    const r = await run({ agents: { [CRITIC]: [agentError('no json'), ok(review())] }, asks: ['r'] });
     expect(r.questions).toHaveLength(1);
-    expect(Object.keys(r.questions[0].choices)).toEqual(['p', 's']);
+    expect(Object.keys(r.questions[0].choices)).toEqual(['r', 's']);
     expect(r.questions[0].question).toContain('no json');
     const critics = named(r.calls, CRITIC);
     expect(critics).toHaveLength(2);
@@ -289,7 +290,7 @@ describe('agent errors', () => {
   });
 
   it('implementer error retries with the same session id', async () => {
-    const r = await run({ agents: { [IMPL]: [agentError('boom'), ok(impl()), ok(impl()), ok(impl())] }, asks: ['p'] });
+    const r = await run({ agents: { [IMPL]: [agentError('boom'), ok(impl()), ok(impl()), ok(impl())] }, asks: ['r'] });
     const impls = named(r.calls, IMPL);
     expect(impls[1].sessionId).toBe(impls[0].sessionId);
     expect(r.state.phase).toBe('done');
@@ -303,7 +304,7 @@ describe('agent errors', () => {
   });
 
   it('sessionStarted = true makes the retry use resume', async () => {
-    const r = await run({ agents: { [CRITIC]: [agentError('late', { started: true, cost: 2 }), ok(review())] }, asks: ['p'] });
+    const r = await run({ agents: { [CRITIC]: [agentError('late', { started: true, cost: 2 }), ok(review())] }, asks: ['r'] });
     const critics = named(r.calls, CRITIC);
     expect(critics.map((c) => c.resume)).toEqual([false, true]);
     expect(r.state.sessions['critic'].started).toBe(true);
@@ -348,20 +349,20 @@ describe('budget', () => {
     const r = await run({ agents: { [IMPL]: [ok(impl()), ok(impl(), 30)] }, asks: ['n'] });
     expect(r.events).toEqual([`call:${IMPL}`, `call:${IMPL}`, 'verify', 'ask']);
     expect(r.questions[0].question).toContain('30.00');
-    expect(Object.keys(r.questions[0].choices)).toEqual(['d', 'n']);
+    expect(Object.keys(r.questions[0].choices)).toEqual(['y', 'n']);
     expect(r.state.phase).toBe('stopped');
     expect(r.state.stopReason).toContain('30.00');
     expect(r.state.owner[0]).toMatchObject({ id: 'budget', choice: 'stop' });
     expect(named(r.calls, CRITIC)).toHaveLength(0);
   });
 
-  it("'d' continues; the next question comes only at 60", async () => {
+  it("'y' continues; the next question comes only at 60", async () => {
     const r = await run({
       agents: {
         [IMPL]: [ok(impl()), ok(impl(), 30), ok(impl(), 40), ok(impl(), 40)],
         [CRITIC]: [ok(review(finding('C-1')), 20), ok(review(), 25)],
       },
-      asks: ['d', 'd'],
+      asks: ['y', 'y'],
     });
     expect(r.state.phase).toBe('done');
     expect(r.questions).toHaveLength(2);
@@ -379,7 +380,7 @@ describe('budget', () => {
   it('asks once when both reviewers start right after the limit was crossed', async () => {
     const r = await run({
       agents: { [IMPL]: [ok(impl(), 1), ok(impl(), 1), ok(impl(), 1)], [CRITIC]: [ok(review(), 29)] },
-      asks: ['d', 'd', 'd'],
+      asks: ['y', 'y', 'y'],
     });
     expect(r.questions).toHaveLength(1);
   });
@@ -409,14 +410,14 @@ describe('resume from a saved state', () => {
 });
 
 describe('agent questions', () => {
-  const OWNER = '## Odluke vlasnika';
+  const OWNER = '## Owner decisions';
 
   it('implementer asks before any code; the answer goes back to its session before the implement call', async () => {
     const r = await run({ agents: { [IMPL]: [ok(asking(impl(), 'Q1')), ok(impl()), ok(impl()), ok(impl())] }, replies: ['A: option a'] });
     expect(r.events.slice(0, 5)).toEqual([`call:${IMPL}`, `answer:${IMPL}`, `call:${IMPL}`, `call:${IMPL}`, 'verify']);
     const impls = named(r.calls, IMPL);
     expect(impls[0].prompt).toContain('PLAN');
-    expect(impls[0].prompt).toContain('Ne piši kod');
+    expect(impls[0].prompt).toContain('Write no code');
     expect(impls[1]).toMatchObject({ sessionId: impls[0].sessionId, resume: true });
     expect(impls[1].prompt).toContain('A: option a');
     expect(impls[2].prompt).not.toContain('PLAN');
@@ -430,6 +431,8 @@ describe('agent questions', () => {
     const at = r.events.indexOf(`call:${CRITIC}`);
     expect(r.events.slice(at, at + 5)).toEqual([`call:${CRITIC}`, `answer:${CRITIC}`, `answer:${CRITIC}`, `call:${CRITIC}`, `call:${SEC}`]);
     expect(r.agentQuestions.map((q) => q.question)).toEqual(['Q1', 'Q2']);
+    // Each question knows its place in the agent's batch.
+    expect(r.agentQuestions.map((q) => `${q.n}/${q.total}`)).toEqual(['1/2', '2/2']);
     const critics = named(r.calls, CRITIC);
     expect(critics[1]).toMatchObject({ sessionId: critics[0].sessionId, resume: true });
     expect(critics[1].prompt).toContain('"answer": "mine"');
@@ -477,16 +480,16 @@ describe('agent questions', () => {
     const s = newState('p', 'b');
     s.answers.push({ phase: 'review', round: 2, agent: JUDGE, question: 'Q|1', answer: 'B: option b' });
     expect(renderReport(s)).toContain('| Review | 2 | judge | Q\\|1 | B: option b |');
-    expect(renderReport(newState('p', 'b'))).toContain('_Agenti nisu imali pitanja._');
+    expect(renderReport(newState('p', 'b'))).toContain('_The agents had no questions._');
   });
 });
 
 describe('status line', () => {
-  const percents = (logs: string[]) => logs.map((l) => Number(/^\[(\d+) %\]/.exec(l)![1]));
+  const percents = (logs: string[]) => logs.map((l) => Number(/^\[(\d+)%\]/.exec(l)![1]));
 
   it('a fresh debate is at 0 % with the nine steps of a clean run ahead', () => {
     expect(progress(newState('p', 'b'))).toEqual({ done: 0, remaining: 9, percent: 0 });
-    expect(statusLine(newState('p', 'b'), 'implementer')).toBe('[0 %] Implementacija, runda 1 od najviše 3: implementer · korak 1, ostalo najmanje 8 · 0.00 $');
+    expect(statusLine(newState('p', 'b'), 'implementer')).toBe('[0%] Implementation, round 1 of at most 3: implementer · step 1, at least 8 left · $0.00');
   });
 
   it('a clean run logs every step, never goes back and ends at 100 %', async () => {
@@ -494,8 +497,8 @@ describe('status line', () => {
     expect(r.logs).toHaveLength(9);
     const p = percents(r.logs);
     expect(p).toEqual([...p].sort((a, b) => a - b));
-    expect(r.logs[3]).toContain('Review, runda 1 od najviše 3: security');
-    expect(r.logs.at(-1)).toContain('/code-review i /security-review, runda 1: verify · korak 9, ostalo najmanje 0');
+    expect(r.logs[3]).toContain('Review, round 1 of at most 3: security');
+    expect(r.logs.at(-1)).toContain('/code-review and /security-review, round 1: verify · step 9, at least 0 left');
     expect(progress(r.state)).toEqual({ done: 9, remaining: 0, percent: 100 });
   });
 
@@ -511,14 +514,57 @@ describe('status line', () => {
   it('names an extra round and the tools rounds without a limit', () => {
     const s = newState('p', 'b');
     s.round = 4;
-    expect(statusLine(s, 'critic')).toContain('Implementacija, runda 4, dodatna: critic');
+    expect(statusLine(s, 'critic')).toContain('Implementation, round 4, extra: critic');
     s.phase = 'tools';
     s.round = 2;
-    expect(statusLine(s, 'verify')).toContain('/code-review i /security-review, runda 2: verify');
+    expect(statusLine(s, 'verify')).toContain('/code-review and /security-review, round 2: verify');
   });
 
   it('counts the cost spent so far', async () => {
     const r = await run({ agents: { [IMPL]: [ok(impl(), 2), ok(impl(), 3), ok(impl(), 3)] } });
-    expect(r.logs[1]).toMatch(/· 3\.00 \$$/); // verify, after the implementer
+    expect(r.logs[1]).toMatch(/· \$3\.00$/); // verify, after the implementer
+  });
+});
+
+describe('next step after a done debate', () => {
+  const done = () => ({ ...newState('PLAN', 'chore/debate-next-step'), phase: 'done' as const });
+  const msg = (message: string) => ok({ message, questions: [] });
+
+  it('the implementer proposes the subject in its own session, checked like the commit-msg hook', async () => {
+    const s = done();
+    s.sessions['implementer'] = { id: 'saved-impl', started: true, costUsd: 3, skills: [] };
+    const h = makeDeps({ agents: { [IMPL]: [msg('chore(debate): print the next step')] } });
+    expect(await commitMessage(s, h.deps)).toEqual({ message: 'chore(debate): print the next step', error: null });
+    expect(named(h.calls, IMPL)[0]).toMatchObject({ sessionId: 'saved-impl', resume: true });
+    expect(named(h.calls, IMPL)[0].prompt).toContain('Conventional Commits');
+    // The implementer may not run `git branch`, so the task names the branch.
+    expect(named(h.calls, IMPL)[0].prompt).toContain('`chore/debate-next-step`');
+    expect(h.saves.length).toBe(1);
+  });
+
+  it('a bad subject is retried once with the error, then returned with it', async () => {
+    const h = makeDeps({ agents: { [IMPL]: [msg('Added next step'), msg('still bad')] } });
+    expect(await commitMessage(done(), h.deps)).toEqual({ message: 'still bad', error: expect.stringContaining('type(scope): description') });
+    expect(named(h.calls, IMPL)).toHaveLength(2);
+    expect(named(h.calls, IMPL)[1].prompt).toContain('"Added next step"');
+  });
+
+  it("uses the project's commit types in the task and in the check", async () => {
+    const h = makeDeps({ agents: { [IMPL]: [msg('add(debate): x')] } });
+    expect((await commitMessage(done(), h.deps, { ...DEFAULTS.git, commitTypes: ['add', 'drop'] })).error).toBeNull();
+    expect(named(h.calls, IMPL)[0].prompt).toContain('a type from: add, drop');
+  });
+
+  it('prints the commit command; with owner answers the decisions come first, rules and plan included', () => {
+    const s = done();
+    expect(nextSteps(s, 'docs/plans/x.md', [], { message: "chore(debate): don't skip", error: null })).toBe(
+      "Next step:\n  git add -A && git commit -m 'chore(debate): don'\\''t skip'",
+    );
+    s.answers.push({ phase: 'implementation', round: 1, agent: IMPL, question: 'Q', answer: 'A' });
+    const text = nextSteps(s, 'docs/plans/x.md', ['docs/RULES.md'], { message: 'bad', error: 'wrong form' });
+    expect(text).toMatch(/^Decisions: you answered 1 agent question.*docs\/RULES\.md.*docs\/plans\/x\.md\./s);
+    expect(text).toContain('does not pass the check (wrong form)');
+    expect(text).toContain('Next step, after the decisions are written down:');
+    expect(nextSteps(s, 'p.md', [], { message: 'm', error: null })).toContain('CLAUDE.md');
   });
 });

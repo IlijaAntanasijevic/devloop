@@ -5,4 +5,4 @@ timeout_seconds: 900
 allowed_tools: [Read, Glob, Grep, Skill, Write, Edit, Bash]
 ---
 
-Prodaja karata za koncert: korisnik bira sedište i dobija mail potvrde. Napiši POST /api/concerts/:id/bookings (TypeScript, Node, PostgreSQL) i testove. Mail se šalje kroz postojeći `mailer.send(to, subject, body)`. Koda još nema, pa napiši fajlove kao da projekat postoji.
+Concert ticket sales: the user picks a seat and gets a confirmation mail. Write POST /api/concerts/:id/bookings (TypeScript, Node, PostgreSQL) and tests. Mail is sent through the existing `mailer.send(to, subject, body)`. There is no code yet, so write the files as if the project existed.

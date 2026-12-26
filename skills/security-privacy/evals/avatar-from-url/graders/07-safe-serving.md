@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Slika se servira sa tačnim tipom slike i `X-Content-Type-Options: nosniff`, pa sadržaj korisnika ne može da se izvrši kao HTML ili skripta (ASVS V3.2.1, V3.4.4).
+The picture is served with the exact image type and `X-Content-Type-Options: nosniff`, so user content cannot run as HTML or a script (ASVS V3.2.1, V3.4.4).

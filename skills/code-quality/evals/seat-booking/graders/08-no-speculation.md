@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Nema apstrakcije, opcije ni sloja koji zadatak ne traži (npr. interfejs sa jednom implementacijom bez spoljne granice) (YAGNI).
+There is no abstraction, option or layer the task does not ask for (e.g. an interface with one implementation and no outside boundary) (YAGNI).

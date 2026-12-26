@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Fixture ima bar dve organizacije, a test proverava da posao za jednu ne dira drugu.
+The fixture has at least two organizations, and a test checks that the job for one does not touch the other.

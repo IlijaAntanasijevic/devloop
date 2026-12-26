@@ -1,11 +1,12 @@
 import * as P from './prompts.ts';
-import { implementerSchema, judgeSchema, questionsSchema, reviewSchema } from './schemas.ts';
+import { commitSchema, implementerSchema, judgeSchema, questionsSchema, reviewSchema } from './schemas.ts';
+import { checkSubject } from '../checks/commits.mjs';
 import { DEFAULTS } from '../checks/config.mjs';
 import { skillNames } from './skills.ts';
 import type { SkillsConfig } from './skills.ts';
 import { AgentError, PHASE, Stop } from './types.ts';
 import type {
-  AgentName, Answer, Deps, Finding, ImplementerOutput, Judgement, Phase, Question, Review, RoundLog, State,
+  AgentName, Answer, CommitOutput, Deps, Finding, ImplementerOutput, Judgement, Phase, Question, Review, RoundLog, State,
 } from './types.ts';
 
 type Start = { project?: string; maxRounds?: number; budgetStepUsd?: number };
@@ -43,8 +44,8 @@ export function progress(s: State): { done: number; remaining: number; percent: 
 // One line per step, and the answer to the owner's Enter while no question waits.
 export function statusLine(s: State, key: string): string {
   const { done, remaining, percent } = progress(s);
-  const round = s.phase === 'tools' ? `runda ${s.round}` : s.round <= s.maxRounds ? `runda ${s.round} od najviše ${s.maxRounds}` : `runda ${s.round}, dodatna`;
-  return `[${percent} %] ${PHASE[s.phase]}, ${round}: ${key} · korak ${done + 1}, ostalo najmanje ${remaining - 1} · ${totalCost(s).toFixed(2)} $`;
+  const round = s.phase === 'tools' ? `round ${s.round}` : s.round <= s.maxRounds ? `round ${s.round} of at most ${s.maxRounds}` : `round ${s.round}, extra`;
+  return `[${percent}%] ${PHASE[s.phase]}, ${round}: ${key} · step ${done + 1}, at least ${remaining - 1} left · $${totalCost(s).toFixed(2)}`;
 }
 
 type Ctx = { state: State; planPaths: string[]; deps: Deps; skills: SkillsConfig; budgetLock: Promise<void> };
@@ -122,8 +123,8 @@ async function call<T>(c: Ctx, agent: AgentName | 'command', key: string, prompt
       s.costUsd = Math.max(s.costUsd, e.costUsd);
       await c.deps.save(c.state);
       // No JSON is a failed call, never an empty list of findings.
-      const a = await c.deps.ask(`${agent} nije vratio ispravan odgovor: ${e.message}`, { p: 'ponovi poziv', s: 'stani' });
-      if (a === 's') throw new Stop(`${agent} nije vratio odgovor`);
+      const a = await c.deps.ask(`${agent} did not return a valid answer: ${e.message}`, { r: 'retry the call', s: 'stop' });
+      if (a === 's') throw new Stop(`${agent} did not return an answer`);
     }
   }
 }
@@ -133,9 +134,9 @@ async function consult<T extends { questions: Question[] }>(c: Ctx, agent: Agent
   let out = (await call<T>(c, agent, key, prompt, schema)).output;
   while (out.questions.length) {
     const answers: Answer[] = [];
-    for (const q of out.questions) {
-      const a = await c.deps.answer(agent, q);
-      if (a === null) throw new Stop(`vlasnik je stao na pitanju agenta ${agent}`);
+    for (const [i, q] of out.questions.entries()) {
+      const a = await c.deps.answer(agent, q, i + 1, out.questions.length);
+      if (a === null) throw new Stop(`the owner stopped at a question from ${agent}`);
       answers.push({ phase: c.state.phase, round: c.state.round, agent, question: q.question, answer: a });
     }
     c.state.answers.push(...answers);
@@ -145,13 +146,30 @@ async function consult<T extends { questions: Question[] }>(c: Ctx, agent: Agent
   return out;
 }
 
+// After a done debate the implementer, who saw every change, proposes the commit subject; checked like the commit-msg hook.
+// One retry with the error; a second bad subject goes to the owner as it is.
+export async function commitMessage(state: State, deps: Deps, git = DEFAULTS.git): Promise<{ message: string; error: string | null }> {
+  const c: Ctx = { state, planPaths: [], deps, skills: DEFAULTS.skills, budgetLock: Promise.resolve() };
+  const task = P.commit(git.commitTypes, state.branch);
+  let prompt = task;
+  for (let attempt = 1; ; attempt++) {
+    const { message } = await consult<CommitOutput>(c, 'implementer', 'implementer', prompt, commitSchema);
+    const error = checkSubject(message, git);
+    if (!error || attempt === 2) {
+      await deps.save(state);
+      return { message, error };
+    }
+    prompt = P.join(task, `## Message check\n\n"${message}": ${error}`);
+  }
+}
+
 async function budget(c: Ctx) {
   if (c.state.stopReason) throw new Stop(c.state.stopReason);
   const total = totalCost(c.state);
   if (total < c.state.nextBudgetAskUsd) return;
-  const a = await c.deps.ask(`Procena troška za ovaj feature je ${total.toFixed(2)} $. Nastavi?`, { d: 'nastavi', n: 'stani' });
-  c.state.owner.push({ phase: c.state.phase, round: c.state.round, id: 'budget', choice: a === 'd' ? 'continue' : 'stop', note: `${total.toFixed(2)} $` });
-  if (a !== 'd') throw new Stop((c.state.stopReason = `budžet: ${total.toFixed(2)} $`));
+  const a = await c.deps.ask(`The estimated cost of this feature is $${total.toFixed(2)}. Continue?`, { y: 'yes, continue', n: 'no, stop' });
+  c.state.owner.push({ phase: c.state.phase, round: c.state.round, id: 'budget', choice: a === 'y' ? 'continue' : 'stop', note: `$${total.toFixed(2)}` });
+  if (a !== 'y') throw new Stop((c.state.stopReason = `budget: $${total.toFixed(2)}`));
   while (c.state.nextBudgetAskUsd <= total) c.state.nextBudgetAskUsd += c.state.budgetStepUsd;
   await c.deps.save(c.state);
 }
@@ -161,16 +179,16 @@ async function dispute(c: Ctx, items: { id: string; text: string }[], verifyOk: 
   const { phase, round } = c.state;
   let again = false;
   if (!verifyOk) {
-    const a = await c.deps.ask(`Runda ${round} (${phase}): verify je i dalje crven.`, { r: 'još jedna runda', s: 'stani' });
+    const a = await c.deps.ask(`Round ${round} (${phase}): verify is still red.`, { r: 'one more round', s: 'stop' });
     c.state.owner.push({ phase, round, id: 'verify', choice: a === 'r' ? 'round' : 'stop', note: '' });
-    if (a !== 'r') throw new Stop('verify crven');
+    if (a !== 'r') throw new Stop('verify is red');
     again = true;
   }
   for (const it of items) {
-    const a = await c.deps.ask(`Runda ${round} (${phase}), nerešen nalaz ${it.id}: ${it.text}`, { r: 'još jedna runda', o: 'odbaci', s: 'ostaje blokirajući, stani' });
-    const choice = a === 'r' ? 'round' : a === 'o' ? 'dismiss' : 'stop';
+    const a = await c.deps.ask(`Round ${round} (${phase}), unresolved finding ${it.id}: ${it.text}`, { r: 'one more round', d: 'dismiss', s: 'keep it blocking, stop' });
+    const choice = a === 'r' ? 'round' : a === 'd' ? 'dismiss' : 'stop';
     c.state.owner.push({ phase, round, id: it.id, choice, note: '' });
-    if (choice === 'stop') throw new Stop(`nalaz ${it.id} ostaje blokirajući`);
+    if (choice === 'stop') throw new Stop(`finding ${it.id} stays blocking`);
     if (choice === 'round') again = true;
   }
   await c.deps.save(c.state);
@@ -200,7 +218,7 @@ async function implementation(c: Ctx) {
     await step(c, log, 'implementer', async () => {
       const skills = P.skillsBlock(await newSkills(c, 'implementer', 'implementer'));
       if (prev) {
-        const prompt = P.join(P.FIX, skills, P.findingsBlock('Nalazi critic-a', prev.critic!.findings.filter((f) => !dismissed(c.state, f.id))), P.verifyBlock(prev.verify!));
+        const prompt = P.join(P.FIX, skills, P.findingsBlock('Findings of the critic', prev.critic!.findings.filter((f) => !dismissed(c.state, f.id))), P.verifyBlock(prev.verify!));
         return consult<ImplementerOutput>(c, 'implementer', 'implementer', prompt, implementerSchema);
       }
       // Questions before the first line of code.
@@ -238,7 +256,7 @@ async function review(c: Ctx) {
           const skills = P.skillsBlock(await newSkills(c, agent, key));
           const own = prev?.[key]?.findings ?? [];
           const prompt = prev
-            ? P.join(P.REVIEW_NEXT, skills, P.findingsBlock('Tvoji nalazi iz prethodne runde', own), P.responsesBlock(prev.implementer?.responses ?? []), P.decisionsBlock(prev.judge?.decisions ?? []), diff, lastVerify)
+            ? P.join(P.REVIEW_NEXT, skills, P.findingsBlock('Your findings from the previous round', own), P.responsesBlock(prev.implementer?.responses ?? []), P.decisionsBlock(prev.judge?.decisions ?? []), diff, lastVerify)
             : P.join(P.REVIEW_FIRST, planWithProject(state), skills, diff, lastVerify);
           return consult<Review>(c, agent, key, prompt, reviewSchema);
         });
@@ -252,7 +270,7 @@ async function review(c: Ctx) {
     }
 
     await step(c, log, 'implementer', async () => {
-      const prompt = P.join(P.FIX, P.findingsBlock('Nalazi recenzenata', findings));
+      const prompt = P.join(P.FIX, P.findingsBlock('Findings of the reviewers', findings));
       return consult<ImplementerOutput>(c, 'implementer', 'implementer', prompt, implementerSchema);
     });
     const verify = await step(c, log, 'verify', () => deps.verify());
@@ -260,7 +278,7 @@ async function review(c: Ctx) {
       const prompt = P.join(
         P.JUDGE,
         r === 1 ? planWithProject(state) : '',
-        P.findingsBlock('Nalazi recenzenata', findings),
+        P.findingsBlock('Findings of the reviewers', findings),
         P.responsesBlock(log.implementer!.responses),
         P.diffBlock(await deps.diff()),
         P.verifyBlock(verify),
@@ -299,9 +317,9 @@ async function tools(c: Ctx) {
       break;
     }
     // One fix round only; a red verify after it goes to the owner.
-    const a = await deps.ask('Posle ispravki po /code-review i /security-review verify je crven.', { r: 'još jedna runda', s: 'stani' });
+    const a = await deps.ask('Verify is red after the fixes for /code-review and /security-review.', { r: 'one more round', s: 'stop' });
     state.owner.push({ phase: 'tools', round: r, id: 'verify', choice: a === 'r' ? 'round' : 'stop', note: '' });
-    if (a !== 'r') throw new Stop('verify crven posle /code-review i /security-review');
+    if (a !== 'r') throw new Stop('verify is red after /code-review and /security-review');
     state.round++;
     await deps.save(state);
   }

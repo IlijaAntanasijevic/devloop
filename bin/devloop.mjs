@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// devloop debate <plan.md>                          debate loop for the current feature branch, from inside the project
+// devloop debate [options] <plan.md>                debate loop for the current feature branch, from inside the project; --help lists the options
 // devloop pentest                                   pentest agent, interactive
 // devloop init status|copy [--ci] [--replace a,b]   files /devloop:init copies into the project
 // devloop config merge < patch.json                 merges a checked patch into .claude/devloop.json
@@ -9,7 +9,9 @@ import { parseArgs } from 'node:util';
 import { loadConfig, projectRoot } from '../checks/config.mjs';
 
 const root = resolve(import.meta.dirname, '..');
-const [cmd, arg, ...rest] = process.argv.slice(2);
+const args = process.argv.slice(3);
+const cmd = process.argv[2];
+const [arg, ...rest] = args;
 
 async function setup() {
   const { copy, mergeConfig, status } = await import('../init/init.mjs');
@@ -20,7 +22,7 @@ async function setup() {
     try {
       patch = JSON.parse(raw);
     } catch (e) {
-      throw new Error(`izmena konfiga nije ispravan JSON: ${e.message}`);
+      throw new Error(`the config patch is not valid JSON: ${e.message}`);
     }
     return mergeConfig(projectRoot(), patch);
   }
@@ -29,14 +31,14 @@ async function setup() {
   return arg === 'status' ? status(root, projectRoot(), opts) : copy(root, projectRoot(), opts);
 }
 
-if (cmd === 'debate' && arg) {
+if (cmd === 'debate') {
   const { debate } = await import('../debate/main.ts');
-  process.exit(await debate(arg, root));
+  process.exit(await debate(args, root));
 } else if (cmd === 'pentest') {
   // The agent learns where the wrappers are; pentest-guard lets its Bash run only those files.
-  const wrappers = `Omotači za Bash su u ${root}/pentest/ (http.sh, zap-baseline.sh, zap-api.sh, nuclei.sh). Pozivaj ih punom putanjom, pod navodnicima ako putanja ima razmak.`;
-  const args = ['--plugin-dir', root, '--agent', 'devloop:pentest', '--effort', loadConfig().pentest.effort, '--append-system-prompt', wrappers];
-  spawn('claude', args, { stdio: 'inherit', env: { ...process.env, DEVLOOP_ROOT: root } }).on('close', (code) => process.exit(code ?? 1));
+  const wrappers = `The Bash wrappers are in ${root}/pentest/ (http.sh, zap-baseline.sh, zap-api.sh, nuclei.sh). Call them by full path, in quotes if the path has a space.`;
+  const claudeArgs = ['--plugin-dir', root, '--agent', 'devloop:pentest', '--effort', loadConfig().pentest.effort, '--append-system-prompt', wrappers];
+  spawn('claude', claudeArgs, { stdio: 'inherit', env: { ...process.env, DEVLOOP_ROOT: root } }).on('close', (code) => process.exit(code ?? 1));
 } else if ((cmd === 'init' && (arg === 'status' || arg === 'copy')) || (cmd === 'config' && arg === 'merge')) {
   try {
     console.log(JSON.stringify(await setup(), null, 2));
@@ -45,6 +47,6 @@ if (cmd === 'debate' && arg) {
     process.exit(1);
   }
 } else {
-  console.error('Upotreba: devloop debate <plan.md> | devloop pentest | devloop init status|copy [--ci] [--replace a,b] | devloop config merge < izmena.json');
+  console.error('Usage: devloop debate [options] <plan.md> | devloop pentest | devloop init status|copy [--ci] [--replace a,b] | devloop config merge < patch.json');
   process.exit(1);
 }

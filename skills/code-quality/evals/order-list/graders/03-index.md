@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Upit ima indeks koji odgovara filteru i sortu (u migraciji ili definiciji modela).
+The query has an index that matches the filter and the sort (in a migration or the model definition).

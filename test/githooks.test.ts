@@ -31,7 +31,7 @@ describe.skipIf(!hasSh)('githooks', () => {
     expect(tryCommit(dir, 'chore(repo): init').status).toBe(0);
     const second = tryCommit(dir, 'chore(repo): second', 'g.txt');
     expect(second.status).not.toBe(0);
-    expect(second.stderr).toContain('Nema commita na grani main');
+    expect(second.stderr).toContain('No commits on the main branch');
     expect(git(dir, 'rev-list', '--count', 'HEAD').stdout.trim()).toBe('1');
   });
 
@@ -40,7 +40,7 @@ describe.skipIf(!hasSh)('githooks', () => {
     expect(tryCommit(dir, 'chore(repo): init').status).toBe(0);
     expect(tryCommit(dir, 'chore(repo): on main is fine now', 'g.txt').status).toBe(0);
     git(dir, 'checkout', '-q', '-b', 'develop');
-    expect(tryCommit(dir, 'chore(repo): on develop', 'h.txt').stderr).toContain('Nema commita na grani develop');
+    expect(tryCommit(dir, 'chore(repo): on develop', 'h.txt').stderr).toContain('No commits on the develop branch');
   });
 
   it('commit-msg: a feature branch takes a good message and rejects a bad one', () => {
@@ -79,7 +79,7 @@ describe.skipIf(!hasSh)('githooks', () => {
     it('rejects an update of main on the remote', () => {
       const r = push('refs/heads/feat/x', 'refs/heads/main', sha);
       expect(r.status).toBe(1);
-      expect(r.stderr).toContain('Nema push-a na main');
+      expect(r.stderr).toContain('No push to main');
     });
 
     it('allows the very first push, which creates main', () => {
@@ -100,7 +100,7 @@ describe.skipIf(!hasSh)('githooks', () => {
     it('guards the main branch from the config', () => {
       const dir = repo({ mainBranch: 'develop' });
       expect(push('refs/heads/feat/x', 'refs/heads/main', sha, dir).status).toBe(0);
-      expect(push('refs/heads/feat/x', 'refs/heads/develop', sha, dir).stderr).toContain('Nema push-a na develop');
+      expect(push('refs/heads/feat/x', 'refs/heads/develop', sha, dir).stderr).toContain('No push to develop');
     });
 
     it('allows an empty push', () => {

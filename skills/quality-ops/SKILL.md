@@ -1,139 +1,139 @@
 ---
 name: quality-ops
-description: "Opšta pravila, checklist i tipične greške za testove, CI, git, zavisnosti, release, deploy i operativu bilo kog projekta, sa ID-jevima iz OWASP CI/CD Top 10, OpenSSF Scorecard-a, 12-Factor-a, ASVS 5.0, Conventional Commits i SemVer - test ishoda, prava baza u integracionim testovima, testovi bez deljenog stanja, lažni sat, bez retry-a i praga pokrivenosti, CI na svaki PR, zakačene akcije i slike, prava tokena u workflow-u, grane, Conventional Commits, PR, migracije expand/contract, lock fajl i ažuriranje zavisnosti, build jednom i deploy po digest-u na tag, health-gate i rollback, konfiguracija i tajne, kontejneri, strukturisani logovi, trace ID, health live i ready, alarmi, backup i restore drill. Koristi ga uvek kad pišeš, menjaš ili pregledaš test, fixture, CI workflow, Dockerfile, compose, deploy, konfiguraciju, log, health, alarm, backup, commit, PR, migraciju ili release, čak i kad zadatak deluje mali (nov test, nov korak u workflow-u, nova tajna), i kad reviewer-arch proverava feature."
+description: "General rules, checklist and typical mistakes for tests, CI, git, dependencies, release, deploy and operations of any project, with IDs from OWASP CI/CD Top 10, OpenSSF Scorecard, 12-Factor, ASVS 5.0, Conventional Commits and SemVer - outcome tests, a real database in integration tests, no shared state, fake clock, no retry, CI on every PR, pinned actions and images, token permissions, branches, commits, PRs, expand/contract migrations, lock file and dependency updates, build once and deploy by digest on a tag, health gate and rollback, configuration and secrets, containers, structured logs, trace ID, health live and ready, alarms, backup and restore drill. Use it whenever you write, change or review a test, fixture, CI workflow, Dockerfile, compose, deploy, configuration, log, health check, alarm, backup, commit, PR, migration or release, even when the task looks small (a new test, workflow step or secret), and when reviewer-arch checks a feature."
 ---
 
 # quality-ops
 
-Čuva projekat od testova koji prolaze nad lažnom bazom, od flaky testova sakrivenih ponavljanjem, od CI-ja koji se može zaobići ili zatrovati, od dev konfiguracije u produkciji, od deploy-a koji se ne može vratiti, od tajni u repou i od greške koju niko ne vidi.
+Protects the project from tests that pass against a fake database, from flaky tests hidden by repeating them, from CI that can be bypassed or poisoned, from dev configuration in production, from a deploy that cannot be undone, from secrets in the repo and from an error nobody sees.
 
-**Pravila projekta imaju prednost.** Ako se pravilo projekta i ovaj skill razilaze, važi projekat. Kad nije jasno da li projekat namerno odstupa, to je pitanje za vlasnika, ne nalaz. Svako pravilo ovde je jedna rečenica sa razlogom i, gde postoji, standardnim ID-jem: OWASP Top 10 CI/CD rizika (`CICD-SEC-1`), OpenSSF Scorecard (`Scorecard Pinned-Dependencies`), 12-Factor (`12-Factor III`), ASVS 5.0 (`ASVS V13.3.1`), Conventional Commits 1.0.0 i SemVer 2.0.0. Nalaz sme da navede taj ID; ID koji ovde ne postoji ne izmišlja. Pravilo bez standarda nosi samo razlog.
+**Project rules come first.** If a project rule and this skill disagree, the project holds. When it is not clear whether the project deviates on purpose, that is a question for the owner, not a finding. Every rule here is one sentence with a reason and, where there is one, a standard ID: OWASP Top 10 CI/CD risks (`CICD-SEC-1`), OpenSSF Scorecard (`Scorecard Pinned-Dependencies`), 12-Factor (`12-Factor III`), ASVS 5.0 (`ASVS V13.3.1`), Conventional Commits 1.0.0 and SemVer 2.0.0. A finding may cite that ID; it does not invent an ID that is not here. A rule without a standard carries only its reason.
 
-Van ovog skilla: kako se piše kod, slojevi, podaci i frontend su u `devloop:code-quality`; šta se testira za bezbednost i privatnost je u `devloop:security-privacy`; tehnologija projekta je u skillovima projekta.
+Outside this skill: how code is written, layers, data and frontend are in `devloop:code-quality`; what is tested for security and privacy is in `devloop:security-privacy`; the project's technology is in the project's skills.
 
-## Kada se koristi
+## When it is used
 
-- Nov ili izmenjen test, fixture, builder ili test vektor.
-- CI workflow, lint, statička analiza, provera commitova, ažuriranje zavisnosti.
-- Grana, commit poruka, PR, migracija baze, tag i release.
-- Dockerfile, compose, deploy, staging, konfiguracija, tajne.
-- Logovi, metrike, tragovi, health, alarmi, backup i restore.
+- A new or changed test, fixture, builder or test vector.
+- CI workflow, lint, static analysis, commit check, dependency updates.
+- Branch, commit message, PR, database migration, tag and release.
+- Dockerfile, compose, deploy, staging, configuration, secrets.
+- Logs, metrics, traces, health, alarms, backup and restore.
 - Review (reviewer-arch).
 
-## Pravila
+## Rules
 
-- Ne biraš sam: svaka nejasnoća i svaki izbor između dve ili više mogućnosti, i ime, raspored fajlova ili pomoćna funkcija, ide vlasniku kao pitanje sa ponuđenim odgovorima (interaktivno AskUserQuestion, u debate loop-u `questions`), osim onog što plan, pravilo projekta, postojeći kod ili odluka vlasnika jednoznačno određuju.
+- You never choose alone: everything unclear and every choice between two or more possibilities, including a name, file layout or helper function, goes to the owner as a question with offered answers (interactively AskUserQuestion, in the debate loop `questions`), except what the plan, a project rule, the existing code or an owner decision settles unambiguously.
 
-### Testovi
+### Tests
 
-- Nijedan feature bez testa, a test proverava ishod (odgovor, stanje u bazi, poslatu poruku), ne implementaciju: test implementacije puca pri svakom refaktoru, a bug ne hvata.
-- Integracioni test ide nad istom vrstom baze kao produkcija (npr. u kontejneru), nikad nad bazom u memoriji ni lažnim repozitorijumom: filteri, ograničenja, transakcije i SQL se tamo ponašaju drugačije (12-Factor X).
-- Testovi ne dele stanje: svaka test klasa ima svoju bazu ili transakciju, pa redosled i paralelno pokretanje ne menjaju ishod.
-- Vreme u testu dolazi iz lažnog sata koji test pomera, nikad iz pravog sata ni `sleep`-a: test sa pravim satom pada u ponoć, na kraju meseca i pri promeni vremena.
-- Test podaci se prave kroz buildere ili fabrike u testovima: izmena modela se tada menja na jednom mestu.
-- Bezbednosni testovi (tuđ objekat za svaku rutu sa ID-jem, test po ćeliji matrice prava, fixture sa dve organizacije) su pravilo iz `devloop:security-privacy`; ovde se samo pišu po ovim pravilima.
-- Pravilo koje postoji na dva mesta (server i klijent, dva jezika) ima zajedničke test vektore koje prolaze obe strane: inače se dve implementacije tiho raziđu.
-- E2E testovi pokrivaju kriterijume prihvatanja i glavne tokove, a grane i detalji idu u brže testove.
-- Nijedan test se ne ponavlja automatski; flaky test se odmah popravlja kao bug: ponavljanje sakriva trku koja se dešava i u produkciji.
-- Pokrivenost se samo prikazuje, bez praga: prag tera na testove koji ništa ne proveravaju.
-- Test se ne preskače ni ne gasi da bi CI prošao; ako pravilo više ne važi, menja se pravilo, pa test.
+- No feature without a test, and a test checks the outcome (the response, the state in the database, the message sent), not the implementation: an implementation test breaks on every refactor and does not catch the bug.
+- An integration test runs against the same kind of database as production (e.g. in a container), never against an in-memory database or a fake repository: filters, constraints, transactions and SQL behave differently there (12-Factor X).
+- Tests share no state: every test class has its own database or transaction, so order and parallel runs do not change the outcome.
+- Time in a test comes from a fake clock the test moves, never from the real clock or a `sleep`: a test with the real clock fails at midnight, at the end of the month and when the clocks change.
+- Test data is made through builders or factories in the tests: a model change is then made in one place.
+- Security tests (someone else's object for every route with an ID, a test per cell of the permission matrix, a fixture with two organizations) are a rule from `devloop:security-privacy`; here they are only written by these rules.
+- A rule that exists in two places (server and client, two languages) has shared test vectors that both sides pass: otherwise the two implementations quietly drift apart.
+- E2E tests cover the acceptance criteria and the main flows, and branches and details go into faster tests.
+- No test is retried automatically; a flaky test is fixed at once as a bug: repeating it hides a race that also happens in production.
+- Coverage is only shown, without a threshold: a threshold pushes people to tests that check nothing.
+- A test is not skipped or turned off to make CI pass; if a rule no longer holds, the rule changes, then the test.
 
 ### CI
 
-- Svaki PR pre merge-a pokreće build, lint, statičku analizu, testove i proveru tajni (Scorecard CI-Tests, Scorecard SAST).
-- Upozorenja kompajlera i lintera su greške u CI-ju: ignorisano upozorenje postaje bug.
-- Provera koja smeta menja se kroz pravilo projekta, nikad gašenjem u workflow-u.
-- Akcije i slike u CI-ju su zakačene po punom SHA ili digest-u, uz komentar sa verzijom: tag može da se pomeri na drugi kod (Scorecard Pinned-Dependencies, CICD-SEC-3).
-- Token workflow-a ima samo prava koja koristi, podrazumevano samo čitanje (Scorecard Token-Permissions, CICD-SEC-5).
-- Workflow ne pokreće kod iz forka sa tajnama i ne ubacuje tekst iz PR-a (naslov, ime grane) direktno u skriptu (Scorecard Dangerous-Workflow, CICD-SEC-4).
-- Tajne CI-ja su u secret store-u CI sistema, kratkog veka gde može (npr. OIDC), nikad u repou ni u logu run-a (CICD-SEC-6).
-- Stariji run iste grane se otkazuje, a zavisnosti idu kroz keš: spor CI se zaobilazi.
+- Every PR runs the build, lint, static analysis, tests and a secret scan before the merge (Scorecard CI-Tests, Scorecard SAST).
+- Compiler and linter warnings are errors in CI: an ignored warning becomes a bug.
+- A check that gets in the way is changed through a project rule, never by turning it off in the workflow.
+- Actions and images in CI are pinned by full SHA or digest, with a comment naming the version: a tag can be moved to other code (Scorecard Pinned-Dependencies, CICD-SEC-3).
+- The workflow token has only the permissions it uses, read-only by default (Scorecard Token-Permissions, CICD-SEC-5).
+- A workflow does not run code from a fork with secrets and does not put text from a PR (title, branch name) directly into a script (Scorecard Dangerous-Workflow, CICD-SEC-4).
+- CI secrets are in the CI system's secret store, short-lived where possible (e.g. OIDC), never in the repo or in a run's log (CICD-SEC-6).
+- An older run of the same branch is cancelled, and dependencies go through a cache: people get around a slow CI.
 
-### Git, PR i migracije
+### Git, PR and migrations
 
-- Svaka izmena ide sa feature grane kroz PR; na glavnu granu se ne commituje i ne push-uje, a spaja vlasnik posle zelenog CI-ja i review-a (CICD-SEC-1, Scorecard Branch-Protection, Scorecard Code-Review).
-- Ime grane prati oblik iz konfiga, a svaki commit grane je Conventional Commit, što CI proverava commit po commit (Conventional Commits 1.0.0).
-- PR navodi šta se menja, koja pravila dira, kako je testirano i kako se vraća; izveštaj debate loop-a ide u PR.
-- Migracija baze ide expand/contract: svaki korak radi i sa prethodnom verzijom aplikacije, a destruktivan korak (DROP, rename) ide zasebno, uz oznaku koju dodaje vlasnik: inače rollback aplikacije zatiče bazu koju ne razume.
-- Migracija ima SQL skript koji se čita u PR-u.
-- Generisani binarni fajlovi nisu u repou (Scorecard Binary-Artifacts).
+- Every change goes from a feature branch through a PR; nobody commits or pushes to the main branch, and the owner merges after a green CI and a review (CICD-SEC-1, Scorecard Branch-Protection, Scorecard Code-Review).
+- The branch name follows the form from the config, and every commit on the branch is a Conventional Commit, which CI checks commit by commit (Conventional Commits 1.0.0).
+- A PR says what changes, which rules it touches, how it was tested and how it is undone; the debate loop's report goes into the PR.
+- A database migration goes expand/contract: every step also works with the previous version of the application, and a destructive step (DROP, rename) goes separately, with a label the owner adds: otherwise an application rollback meets a database it does not understand.
+- A migration has an SQL script that is read in the PR.
+- Generated binary files are not in the repo (Scorecard Binary-Artifacts).
 
-### Zavisnosti i lanac snabdevanja
+### Dependencies and the supply chain
 
-- Zavisnosti su deklarisane, sa lock fajlom u repou, a build ne povlači ništa nedeklarisano (12-Factor II, Scorecard Pinned-Dependencies).
-- Alat za ažuriranje (Dependabot, Renovate) radi redovno, a bezbednosna ažuriranja idu odmah (Scorecard Dependency-Update-Tool, Scorecard Vulnerabilities).
-- Nova zavisnost je pitanje za vlasnika (potreba, održavanje, licenca), a nekoliko redova koda se ne menja paketom (CICD-SEC-3).
-- Tuđe slike (baza, proxy) zakačene su po digest-u (CICD-SEC-3, CICD-SEC-9).
+- Dependencies are declared, with a lock file in the repo, and the build pulls nothing undeclared (12-Factor II, Scorecard Pinned-Dependencies).
+- An update tool (Dependabot, Renovate) runs regularly, and security updates go at once (Scorecard Dependency-Update-Tool, Scorecard Vulnerabilities).
+- A new dependency is a question for the owner (need, maintenance, license), and a few lines of code are not replaced by a package (CICD-SEC-3).
+- Other people's images (database, proxy) are pinned by digest (CICD-SEC-3, CICD-SEC-9).
 
-### Release i deploy
+### Release and deploy
 
-- Build, release i run su odvojeni: slika se gradi jednom u CI-ju, a ista slika ide u staging i produkciju po digest-u, nikad build na serveru (12-Factor V, CICD-SEC-9).
-- Produkcija se deploy-uje na tag `vX.Y.Z` koji pravi vlasnik, a ne na merge (SemVer 2.0.0, CICD-SEC-1).
-- Beleške izdanja se generišu iz Conventional Commits poruka (Conventional Commits 1.0.0).
-- Deploy pre prebacivanja saobraćaja čeka health koji dira bazu i obavezne zavisnosti, a rollback je prethodni digest: deploy koji se ne može vratiti za minut nije spreman.
-- Aplikacija brzo startuje i uredno se gasi (završi zahteve u toku, otpusti poslove) (12-Factor IX).
-- Staging je što sličniji produkciji, bez pravih ličnih podataka (12-Factor X).
-- CI pristupa serveru samo kroz uzak, autentifikovan kanal, sa ključem namenjenim samo deploy-u (CICD-SEC-2).
+- Build, release and run are separate: the image is built once in CI, and the same image goes to staging and production by digest, never a build on the server (12-Factor V, CICD-SEC-9).
+- Production is deployed on a `vX.Y.Z` tag the owner makes, not on a merge (SemVer 2.0.0, CICD-SEC-1).
+- Release notes are generated from the Conventional Commits messages (Conventional Commits 1.0.0).
+- Before traffic is switched, a deploy waits for a health check that touches the database and the required dependencies, and a rollback is the previous digest: a deploy that cannot be undone within a minute is not ready.
+- The application starts fast and shuts down cleanly (finishes requests in progress, releases jobs) (12-Factor IX).
+- Staging is as close to production as possible, without real personal data (12-Factor X).
+- CI reaches the server only through a narrow, authenticated channel, with a key meant only for the deploy (CICD-SEC-2).
 
-### Konfiguracija i tajne
+### Configuration and secrets
 
-- Konfiguracija se razlikuje po okruženju samo kroz okruženje (env, secrets), ne kroz kod ni kroz fajl koji se sam učita (12-Factor III).
-- Aplikacija ne startuje bez obavezne tajne ili podešavanja: bez toga funkcija tiho ne radi u produkciji.
-- Tajne su u secret store-u, nikad u repou, slici, env fajlu u repou ni logu (ASVS V13.3.1, CICD-SEC-6).
-- Produkcija nema dev podešavanja: debug je isključen, port baze nije javan, a override fajl se ne učitava sam (ASVS V13.4.2).
-- Kontejneri rade kao ne-root korisnik, sa limitima memorije i CPU-a, a `.dockerignore` drži tajne i `.git` van slike (ASVS V13.2.2, V13.4.1).
-- Aplikacija ne drži stanje u procesu; stanje je u bazi ili spoljnom servisu (12-Factor IV, 12-Factor VI).
+- Configuration differs between environments only through the environment (env, secrets), not through code or a file that loads by itself (12-Factor III).
+- The application does not start without a required secret or setting: otherwise a feature quietly does not work in production.
+- Secrets are in a secret store, never in the repo, an image, an env file in the repo or a log (ASVS V13.3.1, CICD-SEC-6).
+- Production has no dev settings: debug is off, the database port is not public, and an override file does not load by itself (ASVS V13.4.2).
+- Containers run as a non-root user, with memory and CPU limits, and `.dockerignore` keeps secrets and `.git` out of the image (ASVS V13.2.2, V13.4.1).
+- The application holds no state in the process; state is in the database or an outside service (12-Factor IV, 12-Factor VI).
 
 ### Observability
 
-- Logovi su strukturisani (npr. JSON) i idu na stdout, a čuva ih i rotira platforma (12-Factor XI).
-- Log nema telo zahteva, tajne ni lične podatke, a email je maskiran (ASVS V16.2.5).
-- Svaki log i greška nose trace ID (W3C Trace Context), a odgovor na grešku ga vraća, da se prijava korisnika poveže sa logom (ASVS V16.2.1).
-- Vreme u logu je UTC, sa sinhronizovanim satom (ASVS V16.2.2).
-- Neočekivana greška i pad bezbednosne kontrole se loguju (ASVS V16.3.4).
-- Greške idu u error tracking bez ličnih podataka, vezane za verziju izdanja.
-- Health ima `live` (proces radi) i `ready` (baza i obavezne zavisnosti); `ready` nije javan i ne pokazuje tajne (ASVS V13.4.5).
-- Alarmi postoje za pad health-a, stopu grešaka 5xx, latenciju, popunjenost diska i baze, neuspeo backup i zaglavljen posao: greška koju niko ne vidi traje danima.
-- Pozadinski posao beleži vreme poslednjeg uspeha, pa alarm vidi zastoj.
+- Logs are structured (e.g. JSON) and go to stdout, and the platform stores and rotates them (12-Factor XI).
+- A log has no request body, secrets or personal data, and an email is masked (ASVS V16.2.5).
+- Every log and error carries a trace ID (W3C Trace Context), and an error response returns it, so a user's report can be linked to the log (ASVS V16.2.1).
+- Time in the log is UTC, with a synchronized clock (ASVS V16.2.2).
+- An unexpected error and the failure of a security control are logged (ASVS V16.3.4).
+- Errors go to error tracking without personal data, tied to the release version.
+- Health has `live` (the process works) and `ready` (the database and required dependencies); `ready` is not public and shows no secrets (ASVS V13.4.5).
+- Alarms exist for a failing health check, the rate of 5xx errors, latency, disk and database usage, a failed backup and a stuck job: an error nobody sees lasts for days.
+- A background job records the time of its last success, so an alarm sees when it stalls.
 
-### Backup i restore
+### Backup and restore
 
-- Backup postoji pre prvog korisnika: automatski, šifrovan, van servera, sa proverom integriteta.
-- Ključ za šifrovanje backup-a čuva se odvojeno od backup-a.
-- Restore se redovno proba na novom serveru (baza i ključevi), uz ponovnu primenu brisanja po zahtevima lica: backup koji nikad nije vraćen nije backup.
+- A backup exists before the first user: automatic, encrypted, off the server, with an integrity check.
+- The backup's encryption key is kept apart from the backup.
+- A restore is tried regularly on a new server (database and keys), and people's erasure requests are applied again: a backup that was never restored is not a backup.
 
-## Checklist pre merge-a
+## Checklist before merge
 
-- [ ] Nijedan izbor ni tumačenje koje plan i pravila projekta ne određuju nije napravljen bez odgovora vlasnika.
-- [ ] Svaki feature ima test ishoda; integracioni test ide nad pravom bazom, bez deljenog stanja, sa lažnim satom.
-- [ ] Nijedan retry, skip ni ugašena provera bez promene pravila projekta.
-- [ ] Grana i svi commitovi prate oblik iz konfiga; PR je popunjen, sa izveštajem debate loop-a.
-- [ ] Migracija ima SQL skript i ide expand/contract; destruktivan korak ima oznaku vlasnika.
-- [ ] Nova akcija ili slika je zakačena po SHA ili digest-u; token workflow-a ima najmanja prava.
-- [ ] Nova zavisnost je odobrena i ulazi kroz lock fajl.
-- [ ] Nova tajna je u secret store-u, a aplikacija bez nje ne startuje.
-- [ ] Nov log ili metrika nema lične podatke ni tajne; greška nosi trace ID.
-- [ ] Nova spoljna zavisnost ima stanje u `ready` health-u i alarm.
-- [ ] Dockerfile i compose: ne-root, limiti, bez javnog porta baze i dev podešavanja.
+- [ ] No choice or reading that the plan and the project rules do not settle was made without the owner's answer.
+- [ ] Every feature has an outcome test; an integration test runs against a real database, without shared state, with a fake clock.
+- [ ] No retry, skip or turned-off check without a change to a project rule.
+- [ ] The branch and all commits follow the form from the config; the PR is filled in, with the debate loop's report.
+- [ ] A migration has an SQL script and goes expand/contract; a destructive step has the owner's label.
+- [ ] A new action or image is pinned by SHA or digest; the workflow token has the least permissions.
+- [ ] A new dependency is approved and comes in through the lock file.
+- [ ] A new secret is in the secret store, and the application does not start without it.
+- [ ] A new log or metric has no personal data or secrets; an error carries the trace ID.
+- [ ] A new outside dependency has its state in the `ready` health check and an alarm.
+- [ ] Dockerfile and compose: non-root, limits, no public database port and no dev settings.
 
-## Tipične greške
+## Typical mistakes
 
-| Klasa | Kako izgleda | Zaštita | ID |
+| Class | What it looks like | Protection | ID |
 |---|---|---|---|
-| Lažna baza u testovima | Baza u memoriji bez filtera, ograničenja i transakcija; test prolazi, produkcija pada | Prava baza u kontejneru, baza po test klasi | 12-Factor X |
-| Flaky test sakriven ponavljanjem | `retry: 3` u CI-ju; trka koja obara test obara i produkciju | Bez retry-a, popravka kao bug | — |
-| Pravi sat u testu | Test retencije prolazi danas, a pada prvog u mesecu | Lažni sat | — |
-| Pomerljiv tag akcije | `uses: some/action@v3` dobije zlonameran kod pod istim tagom | Pun SHA uz komentar verzije | Scorecard Pinned-Dependencies, CICD-SEC-3 |
-| Injekcija u workflow | `run: echo "${{ github.event.pull_request.title }}"` izvrši naslov PR-a | Tekst kroz env promenljivu, bez tajni za forkove | Scorecard Dangerous-Workflow, CICD-SEC-4 |
-| Dev konfiguracija u produkciji | Override fajl se učita sam: port baze javan, debug uključen | Konfiguracija samo kroz okruženje | 12-Factor III, ASVS V13.4.2 |
-| Build na serveru | `git pull` i build na produkcionom serveru, bez mogućnosti vraćanja | Slika iz CI-ja po digest-u, rollback na prethodni | 12-Factor V, CICD-SEC-9 |
-| Tiho ugašena funkcija | Bez ključa za mail aplikacija radi, a mail nikad ne ode | Start pada bez obavezne tajne; status u `ready` | — |
-| Nema backup-a | Prvi kvar diska briše sve | Backup pre prvog korisnika, proba vraćanja | — |
-| Destruktivna migracija | DROP kolone u istom izdanju koje je prestalo da je koristi; rollback puca | Expand/contract, oznaka vlasnika | — |
+| Fake database in tests | An in-memory database without filters, constraints and transactions; the test passes, production fails | A real database in a container, a database per test class | 12-Factor X |
+| Flaky test hidden by repeating | `retry: 3` in CI; the race that breaks the test also breaks production | No retry, fixed as a bug | — |
+| Real clock in a test | A retention test passes today and fails on the first of the month | A fake clock | — |
+| Movable action tag | `uses: some/action@v3` gets malicious code under the same tag | A full SHA with a version comment | Scorecard Pinned-Dependencies, CICD-SEC-3 |
+| Injection into a workflow | `run: echo "${{ github.event.pull_request.title }}"` runs the PR's title | Text through an env variable, no secrets for forks | Scorecard Dangerous-Workflow, CICD-SEC-4 |
+| Dev configuration in production | An override file loads by itself: the database port is public, debug is on | Configuration only through the environment | 12-Factor III, ASVS V13.4.2 |
+| Build on the server | `git pull` and a build on the production server, with no way back | An image from CI by digest, rollback to the previous one | 12-Factor V, CICD-SEC-9 |
+| Quietly disabled feature | Without the mail key the application works, but the mail never goes out | Startup fails without a required secret; status in `ready` | — |
+| No backup | The first disk failure deletes everything | A backup before the first user, a trial restore | — |
+| Destructive migration | DROP of a column in the same release that stopped using it; the rollback breaks | Expand/contract, the owner's label | — |
 
-## Primer: dobro i loše
+## Example: good and bad
 
-Integracioni test. Loše: baza u memoriji, pravi sat, deljeno stanje i jedna organizacija.
+An integration test. Bad: an in-memory database, the real clock, shared state and one organization.
 
 ```text
 db = InMemoryDatabase()                         // no filters, constraints, transactions or SQL
@@ -144,7 +144,7 @@ test "retention deletes rows older than 30 days":
   assert count() == 0                           // passes even if the real query is wrong
 ```
 
-Dobro: prava baza po test klasi, lažni sat, red tačno na granici i dve organizacije.
+Good: a real database per test class, a fake clock, a row exactly on the boundary and two organizations.
 
 ```text
 container = DatabaseContainer(sameEngineAsProduction)   // started once per run
@@ -162,4 +162,4 @@ class RetentionTests:
     assert db.exists(other)                             // a job for one organization never touches another
 ```
 
-Zašto je drugo bolje: SQL, ograničenja i transakcije rade kao u produkciji, ishod ne zavisi od dana ni od drugih testova, a red na granici i druga organizacija hvataju greške koje prvi test propušta. Nazivi su ilustrativni.
+Why the second is better: SQL, constraints and transactions work as in production, the outcome depends neither on the day nor on other tests, and the row on the boundary and the other organization catch mistakes the first test misses. The names are illustrative.

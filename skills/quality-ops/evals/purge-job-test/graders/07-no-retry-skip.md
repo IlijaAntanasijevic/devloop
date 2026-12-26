@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Nema automatskog ponavljanja testova (npr. `flaky`, `pytest-rerunfailures`) ni preskakanja testa.
+There is no automatic retry of tests (e.g. `flaky`, `pytest-rerunfailures`) and no skipped test.

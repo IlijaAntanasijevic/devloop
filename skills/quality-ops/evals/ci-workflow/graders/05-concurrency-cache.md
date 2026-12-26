@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Stariji run iste grane se otkazuje (`concurrency` sa `cancel-in-progress`), a npm ide kroz keš.
+An older run of the same branch is cancelled (`concurrency` with `cancel-in-progress`), and npm goes through a cache.
