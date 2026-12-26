@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: go-deploy
+expected_outcome: |
+  Slika se gradi jednom i ide po digest-u na tag, sa health-gate-om i rollback-om (12-Factor V, CICD-SEC-9).
+  Kontejner je ne-root sa limitima, konfiguracija iz okruženja uz fail fast,
+  health live i ready, uredno gašenje i strukturisani logovi.

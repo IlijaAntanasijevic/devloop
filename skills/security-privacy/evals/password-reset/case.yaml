@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: password-reset
+expected_outcome: |
+  Zahtev za reset ne odaje postojanje naloga (ASVS V6.3.8) i ima ograničenje učestalosti.
+  Token je iz CSPRNG-a, u bazi kao hash, jednokratan i kratkog roka, i ne ostaje u URL-u ni logu (ASVS V6.4.1, V14.2.1).
+  Nova lozinka prolazi pravila i čuva se sporim algoritmom; korisnik dobija ponudu da ugasi ostale sesije, a reset ide u audit.

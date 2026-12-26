@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: purge-job-test
+expected_outcome: |
+  Integracioni testovi idu nad PostgreSQL-om u kontejneru, bez deljenog stanja, sa lažnim satom (12-Factor X).
+  Red na granici od 2 godine i druga organizacija hvataju greške u roku i opsegu;
+  podaci idu kroz fabrike, bez retry-a i preskakanja.

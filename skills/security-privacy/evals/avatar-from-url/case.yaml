@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: avatar-from-url
+expected_outcome: |
+  Preuzimanje sa linka prolazi listu šema i proveru adrese posle DNS-a, bez slepog praćenja preusmerenja (API7:2023, ASVS V1.3.6).
+  Veličina se ograničava dok se čita, tip se proverava po sadržaju, ime fajla pravi server,
+  metapodaci se uklanjaju, a slika se servira sa tačnim tipom i nosniff.

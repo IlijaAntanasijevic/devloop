@@ -1,0 +1,22 @@
+[
+  { "query": "napiši integracione testove za repository narudžbina, sad koristimo SQLite u memoriji", "should_trigger": true },
+  { "query": "testovi nasumično padaju u CI-ju, dodaj retry da prođu", "should_trigger": true },
+  { "query": "napravi GitHub Actions workflow koji pokreće testove na svaki PR", "should_trigger": true },
+  { "query": "kako da pustim novu verziju na VPS bez prekida i da mogu da vratim staru", "should_trigger": true },
+  { "query": "dodaj health check endpoint za Kubernetes", "should_trigger": true },
+  { "query": "treba da preimenujem kolonu email u email_address u produkcionoj bazi", "should_trigger": true },
+  { "query": "lozinka za bazu je u appsettings.json, gde treba da stoji u produkciji", "should_trigger": true },
+  { "query": "podesi automatsko ažuriranje npm paketa", "should_trigger": true },
+  { "query": "set up nightly backups for our Postgres server", "should_trigger": true },
+  { "query": "napiši commit poruku i otvori PR za ovu granu", "should_trigger": true },
+  { "query": "napravi endpoint za listu proizvoda sa filterom po kategoriji", "should_trigger": false },
+  { "query": "refaktoriši ovu klasu od 800 redova", "should_trigger": false },
+  { "query": "dodaj proveru da korisnik vidi samo svoje fakture", "should_trigger": false },
+  { "query": "napravi formu za registraciju sa validacijom polja", "should_trigger": false },
+  { "query": "zašto mi useEffect poziva API dva puta u dev modu", "should_trigger": false },
+  { "query": "ubrzaj upit koji vraća izveštaj prodaje po mesecima", "should_trigger": false },
+  { "query": "dodaj tamnu temu u aplikaciju", "should_trigger": false },
+  { "query": "napiši funkciju koja parsira CSV sa cenama", "should_trigger": false },
+  { "query": "explain what this Kotlin extension function does", "should_trigger": false },
+  { "query": "promeni redosled kolona u tabeli korisnika na admin stranici", "should_trigger": false }
+]

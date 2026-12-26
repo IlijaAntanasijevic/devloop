@@ -1,0 +1,11 @@
+{
+  "name": "devloop",
+  "owner": { "name": "Ilija Antanasijevic" },
+  "plugins": [
+    {
+      "name": "devloop",
+      "source": "./",
+      "description": "Debate loop, pentest agent i git zaštita za Claude Code projekte."
+    }
+  ]
+}

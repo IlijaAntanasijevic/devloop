@@ -1,0 +1,22 @@
+[
+  { "query": "dodaj popust za studente, sad imamo if za penzionere na više mesta", "should_trigger": true },
+  { "query": "refaktoriši OrderService, ima 1200 redova i radi sve", "should_trigger": true },
+  { "query": "lista narudžbina pravi upit za svaku stavku, ubrzaj je", "should_trigger": true },
+  { "query": "napravi zakazivanje termina tako da dva korisnika ne mogu da uzmu isti", "should_trigger": true },
+  { "query": "posle čuvanja porudžbine šaljemo mail, ali nekad ode i kad čuvanje padne", "should_trigger": true },
+  { "query": "dodaj stranicu sa listom klijenata i paginacijom", "should_trigger": true },
+  { "query": "da li je ovde ok da napravim interfejs i fabriku za PaymentService", "should_trigger": true },
+  { "query": "forma za profil ne radi sa tastaturom, a čitač ekrana ne čita greške", "should_trigger": true },
+  { "query": "store appointment times correctly, our users are in different time zones", "should_trigger": true },
+  { "query": "pregledaj ovaj PR pre merge-a, dodaje nov modul za fakture", "should_trigger": true },
+  { "query": "podesi GitHub Actions da pokreće testove", "should_trigger": false },
+  { "query": "napiši Dockerfile za Go servis", "should_trigger": false },
+  { "query": "gde da čuvam API ključ za Stripe", "should_trigger": false },
+  { "query": "napiši commit poruku za ove izmene", "should_trigger": false },
+  { "query": "kako da podesim backup baze svake noći", "should_trigger": false },
+  { "query": "proveri da li endpoint za fakture propušta tuđe podatke", "should_trigger": false },
+  { "query": "objasni mi šta je Kubernetes ingress", "should_trigger": false },
+  { "query": "prevedi ovaj README na engleski", "should_trigger": false },
+  { "query": "koliko košta Postgres na AWS RDS za 50 GB", "should_trigger": false },
+  { "query": "generate a changelog from the last 20 commits", "should_trigger": false }
+]

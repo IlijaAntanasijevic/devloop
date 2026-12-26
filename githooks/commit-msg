@@ -1,0 +1,3 @@
+#!/bin/sh
+# Conventional Commit, the same script as CI.
+exec node "$(git rev-parse --show-toplevel)/tools/checks/commits.mjs" --msg-file "$1"

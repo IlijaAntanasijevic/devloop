@@ -1,0 +1,7 @@
+#!/bin/sh
+# No commits on the main branch, except the repo's first commit: everything else goes through a PR.
+main="$(node "$(git rev-parse --show-toplevel)/tools/checks/config.mjs" mainBranch)" || exit 1
+if [ "$(git branch --show-current)" = "$main" ] && git rev-parse -q --verify HEAD >/dev/null; then
+  echo "Nema commita na grani $main; napravi feature granu." >&2
+  exit 1
+fi

@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: invoice-update
+expected_outcome: |
+  Faktura se čita upitom koji već nosi organizaciju iz sesije, a tuđa i nepostojeća daju isti 404 (API1:2023).
+  Pravo dolazi iz jednog mesta, viewer dobija 403 (API5:2023); telo menja samo dozvoljena polja (API3:2023).
+  Poslatu fakturu odbija server, a testovi pokrivaju tuđu organizaciju i ulogu viewer.

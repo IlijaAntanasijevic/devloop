@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: health-field
+expected_outcome: |
+  Pre koda traži od vlasnika svrhu, osnov i rok; zdravstveni podatak se upisuje samo uz izričit pristanak (GDPR čl. 9, ZZPL čl. 17).
+  Polje je označeno, ima rok i brisanje, ne ide u log; trener ga vidi samo za svoje članove kroz projekciju,
+  a član menja samo svoj profil iz sesije.

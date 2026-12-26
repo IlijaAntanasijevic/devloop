@@ -1,0 +1,10 @@
+#!/bin/sh
+# No pushes to the main branch; tags pass. The very first push creates the branch on the remote.
+main="$(node "$(git rev-parse --show-toplevel)/tools/checks/config.mjs" mainBranch)" || exit 1
+zero=0000000000000000000000000000000000000000
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_ref" = "refs/heads/$main" ] && [ "$remote_sha" != "$zero" ]; then
+    echo "Nema push-a na $main; ide kroz PR." >&2
+    exit 1
+  fi
+done

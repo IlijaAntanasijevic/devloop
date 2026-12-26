@@ -1,0 +1,22 @@
+[
+  { "query": "dodaj endpoint DELETE /api/projects/{id}/members/{userId}, samo vlasnik projekta sme da izbaci člana", "should_trigger": true },
+  { "query": "napravi reset lozinke preko emaila, link treba da važi sat vremena", "should_trigger": true },
+  { "query": "korisnik treba da može da uveze kontakte iz CSV-a i da ih izveze nazad u Excel", "should_trigger": true },
+  { "query": "dodaj datum rođenja i broj telefona u profil korisnika", "should_trigger": true },
+  { "query": "Stripe webhook treba da aktivira pretplatu za organizaciju čiji je id u metadata", "should_trigger": true },
+  { "query": "napravi funkciju koja preuzme sliku sa linka koji korisnik nalepi i napravi thumbnail", "should_trigger": true },
+  { "query": "pogledaj handler za listu narudžbina pre nego što pushujem, orgId uzima iz query-ja", "should_trigger": true },
+  { "query": "gde i kako da čuvam API ključ za SendGrid u produkciji", "should_trigger": true },
+  { "query": "add an admin role that can see every tenant's invoices in the dashboard", "should_trigger": true },
+  { "query": "posle promene uloge korisnik i dalje vidi admin meni dok se ne odjavi, sredi to", "should_trigger": true },
+  { "query": "napiši unit test za funkciju koja računa PDV na stavkama fakture", "should_trigger": false },
+  { "query": "podesi GitHub Actions da kešira npm zavisnosti između run-ova", "should_trigger": false },
+  { "query": "dodaj indeks na kolonu created_at, upit za listu narudžbina je spor", "should_trigger": false },
+  { "query": "promeni tekst i boju dugmeta Odjavi se u headeru", "should_trigger": false },
+  { "query": "napravi Dockerfile za Node aplikaciju sa multi-stage build-om", "should_trigger": false },
+  { "query": "lista od 10.000 proizvoda u React-u laguje pri skrolu, ubrzaj je", "should_trigger": false },
+  { "query": "napiši commit poruku i opis PR-a za ove izmene", "should_trigger": false },
+  { "query": "refaktoriši InvoiceService, ima 900 redova i tri odgovornosti", "should_trigger": false },
+  { "query": "objasni mi kako radi ovaj regex za proveru formata datuma", "should_trigger": false },
+  { "query": "translate the error messages in the checkout form to English", "should_trigger": false }
+]
