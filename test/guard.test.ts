@@ -127,7 +127,7 @@ describe('pentest-guard: Write, Edit and web tools for devloop:pentest', () => {
 });
 
 describe('pentest-guard: other agents are untouched', () => {
-  it.each([undefined, '', 'devloop:implementer', 'devloop:critic', 'general-purpose', 'pentest', 'devloop:pentest-x', 'coordino-pentest'])('agent_type %j returns null for everything', (agent) => {
+  it.each([undefined, '', 'devloop:implementer', 'devloop:critic', 'general-purpose', 'pentest', 'devloop:pentest-x', 'other-pentest'])('agent_type %j returns null for everything', (agent) => {
     const ev = (tool_name: string, tool_input: object) => check({ tool_name, tool_input, agent_type: agent }, project, DEFAULTS);
     expect(ev('Bash', { command: 'curl http://evil.com' })).toBeNull();
     expect(ev('Write', { file_path: 'backend/x.cs' })).toBeNull();
@@ -229,7 +229,7 @@ describe('check-target.mjs and http.sh as processes', () => {
   it('http.sh rejects a disallowed host before any request', () => {
     const r = http('GET', 'http://evil.com/');
     expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain('Cilj nije dozvoljen');
+    expect(r.stderr).toContain('Target not allowed');
     expect(r.stdout).toBe('');
   });
 
@@ -244,7 +244,7 @@ describe('check-target.mjs and http.sh as processes', () => {
     const r = http(...args);
     expect(r.status).not.toBe(0);
     expect(r.stdout).toBe('');
-    expect(r.stderr).toMatch(/Opcija/);
+    expect(r.stderr).toMatch(/^Option/);
   });
 
   it('http.sh rejects an unknown method and too few arguments', () => {

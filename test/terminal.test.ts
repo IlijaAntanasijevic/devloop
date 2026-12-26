@@ -21,39 +21,42 @@ describe('terminal', () => {
   it('input while no question waits is answered with the status and how to stop', async () => {
     const { t, type, out } = setup();
     await type('s');
-    t.log('[22 %] Implementacija, runda 1 od najviše 3: critic');
+    t.log('[22%] Implementation, round 1 of at most 3: critic');
     await type('');
     await new Promise((r) => setTimeout(r, 5));
-    expect(out()).toContain('Nijedno pitanje ne čeka. Ctrl+C za prekid.');
-    expect(out()).toContain('Nijedno pitanje ne čeka. [22 %] Implementacija, runda 1 od najviše 3: critic. Ctrl+C za prekid.');
+    expect(out()).toContain('No question is waiting. Ctrl+C to quit.');
+    expect(out()).toContain('No question is waiting. [22%] Implementation, round 1 of at most 3: critic. Ctrl+C to quit.');
     t.close();
   });
 
   it('a line that answers a menu is not treated as idle input', async () => {
     const { t, type, out } = setup();
-    const a = t.ask('Nastavi?', { d: 'nastavi', n: 'stani' });
+    const a = t.ask('Continue?', { y: 'yes, continue', n: 'no, stop' });
     await type('x');
     await type('N');
     expect(await a).toBe('n');
-    expect(out()).not.toContain('Nijedno pitanje');
+    expect(out()).not.toContain('No question');
     t.close();
   });
 
-  it("agent question: a number picks the option, 'd' takes your own words, 's' stops", async () => {
-    const { t, type } = setup();
-    const picked = t.answer('critic', question('Q1'));
+  it("agent question: a number picks the option, 'o' takes your own words, 's' stops", async () => {
+    const { t, type, out } = setup();
+    const picked = t.answer('critic', question('Q1'), 1, 3);
     await type('9');
     await type('2');
     expect(await picked).toBe('B: option b');
 
-    const own = t.answer('critic', question('Q2'));
-    await type('d');
+    const own = t.answer('critic', question('Q2'), 2, 3);
+    await type('o');
     await type('');
-    await type('d');
-    await type('  svojim rečima ');
-    expect(await own).toBe('svojim rečima');
+    await type('o');
+    await type('  my own words ');
+    expect(await own).toBe('my own words');
+    // How many questions of the batch are left.
+    expect(out()).toContain('critic asks (question 1 of 3, 2 left after it): Q1');
+    expect(out()).toContain('critic asks (question 2 of 3, 1 left after it): Q2');
 
-    const stop = t.answer('judge', question('Q3'));
+    const stop = t.answer('judge', question('Q3'), 1, 1);
     await type('s');
     expect(await stop).toBeNull();
     t.close();

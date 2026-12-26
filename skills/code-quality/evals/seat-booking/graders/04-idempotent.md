@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Ponovljen zahtev (dupli klik, retry mreže) ne pravi drugu rezervaciju: ključ idempotentnosti ili jedinstveni indeks.
+A repeated request (double click, network retry) does not make a second booking: an idempotency key or a unique index.

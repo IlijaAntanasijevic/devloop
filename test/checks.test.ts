@@ -7,7 +7,6 @@ import { describe, expect, it } from 'vitest';
 import { checkWorkflow } from '../checks/actions-pinned.mjs';
 import { checkBranch, checkSubject } from '../checks/commits.mjs';
 import { DEFAULTS, loadConfig } from '../checks/config.mjs';
-import { findMissing } from '../checks/ids.mjs';
 import { findContract } from '../checks/migrations.mjs';
 import { cleanEnv, commit, git, gitEnv, sha, tempRepo, write } from './gitrepo.ts';
 
@@ -54,75 +53,6 @@ describe('config.mjs', () => {
   });
 });
 
-describe('ids.mjs findMissing', () => {
-  // Coordino's values, as its .claude/devloop.json would hold them.
-  const IDS = { prefixes: ['BL-[A-Z]+-', 'D-', 'C-', 'RV-', 'ADR-'], defined: ['docs', 'README.md'], sources: ['.claude', 'CLAUDE.md', '.github/pull_request_template.md'] };
-  const tempRoot = (files: Record<string, string>) => {
-    const dir = tempDir('ids-');
-    for (const [path, text] of Object.entries(files)) write(dir, path, text);
-    return dir;
-  };
-  const docs = { 'docs/01.md': 'D-1 D-2 BL-ARCH-1 BL-ARCH-2 BL-ARCH-3 C-5 RV-7 ADR-001', 'README.md': 'D-9' };
-
-  it('reports a missing ID with file:line', () => {
-    const dir = tempRoot({ ...docs, 'CLAUDE.md': 'ok D-1\nnope D-99\n', '.claude/x.md': 'RV-7 and RV-8' });
-    expect(findMissing(dir, IDS).sort()).toEqual(['.claude/x.md:1 RV-8', 'CLAUDE.md:2 D-99']);
-  });
-
-  it('accepts IDs defined in README.md, and copes with a missing one', () => {
-    expect(findMissing(tempRoot({ ...docs, 'CLAUDE.md': 'D-9' }), IDS)).toEqual([]);
-    expect(findMissing(tempRoot({ 'docs/01.md': 'D-1', 'CLAUDE.md': 'D-1' }), IDS)).toEqual([]);
-  });
-
-  it('checks both ends of a range in the sources', () => {
-    expect(findMissing(tempRoot({ ...docs, '.claude/x.md': 'BL-ARCH-1..3' }), IDS)).toEqual([]);
-    expect(findMissing(tempRoot({ ...docs, '.claude/x.md': 'BL-ARCH-1..4' }), IDS)).toEqual(['.claude/x.md:1 BL-ARCH-4']);
-    expect(findMissing(tempRoot({ ...docs, '.claude/x.md': 'BL-ARCH-0..3' }), IDS)).toEqual(['.claude/x.md:1 BL-ARCH-0']);
-  });
-
-  it('counts every member of a range where IDs are defined', () => {
-    expect(findMissing(tempRoot({ 'docs/a.md': 'D-10..12', 'CLAUDE.md': 'D-10 D-11 D-12 D-13' }), IDS)).toEqual(['CLAUDE.md:1 D-13']);
-  });
-
-  it('compares numbers as numbers, not text', () => {
-    expect(findMissing(tempRoot({ 'docs/a.md': 'ADR-001 ADR-014', 'CLAUDE.md': 'ADR-1 ADR-001 ADR-14 ADR-2' }), IDS)).toEqual(['CLAUDE.md:1 ADR-2']);
-  });
-
-  it('scans every configured source and nothing else', () => {
-    const dir = tempRoot({ ...docs, '.github/pull_request_template.md': 'D-1\nBL-X-1 D-404', 'notes/x.md': 'D-404' });
-    expect(findMissing(dir, IDS)).toEqual(['.github/pull_request_template.md:2 BL-X-1', '.github/pull_request_template.md:2 D-404']);
-  });
-
-  it('without prefixes it checks nothing, which is the default', () => {
-    const dir = tempRoot({ 'CLAUDE.md': 'D-404' });
-    expect(findMissing(dir, { ...IDS, prefixes: [] })).toEqual([]);
-    expect(findMissing(dir)).toEqual([]);
-  });
-
-  it("reads ids from the project's .claude/devloop.json", () => {
-    const dir = tempRoot({ ...docs, 'CLAUDE.md': 'D-404', '.claude/devloop.json': JSON.stringify({ ids: IDS }) });
-    expect(findMissing(dir)).toEqual(['CLAUDE.md:1 D-404']);
-  });
-
-  describe('as a PostToolUse hook', () => {
-    const dir = tempRoot({ ...docs, 'CLAUDE.md': 'D-404', '.claude/devloop.json': JSON.stringify({ ids: IDS }) });
-    const hook = (file_path: string) =>
-      spawnSync('node', [script('ids.mjs'), '--hook'], { input: JSON.stringify({ tool_input: { file_path } }), encoding: 'utf8', env: { ...cleanEnv, CLAUDE_PROJECT_DIR: dir } });
-
-    it('exits 2 with the missing IDs after an edit of a source', () => {
-      const r = hook(join(dir, 'CLAUDE.md'));
-      expect(r.status).toBe(2);
-      expect(r.stderr).toContain('CLAUDE.md:1 D-404');
-      expect(hook('.claude/agents/x.md').status).toBe(2);
-    });
-
-    it('stays out of edits outside the sources', () => {
-      expect(hook('src/app.ts').status).toBe(0);
-      expect(hook('.claudex/a.md').status).toBe(0);
-    });
-  });
-});
-
 describe('commits.mjs checkSubject', () => {
   it.each([
     'feat(guests): add table', 'fix(api): x', 'chore(deps): bump vitest', 'docs(adr): x', 'refactor(a-b): x', 'test(x1): x',
@@ -142,8 +72,12 @@ describe('commits.mjs checkSubject', () => {
     ['empty', ''],
   ])('rejects %s', (_n, s) => expect(checkSubject(s, GIT)).toEqual(expect.any(String)));
 
-  it.each(['feat(guests): dodaj sto za ' + String.fromCharCode(0x161) + 'ank', 'fix(api): ' + String.fromCharCode(0x10d)])('rejects diacritics: %s', (s) => {
-    expect(checkSubject(s, GIT)).toContain('č ć š đ ž');
+  it.each(['feat(guests): caf\u00e9 table', 'fix(api): \u010d', 'fix(api): \u0434\u0430'])('rejects letters outside a-z: %s', (s) => {
+    expect(checkSubject(s, GIT)).toContain('in English');
+  });
+
+  it.each(['fix(api): use a → b', 'docs(adr): "quotes" & 100%', 'feat(api): Add GET /x (v2)'])('accepts other characters: %s', (s) => {
+    expect(checkSubject(s, GIT)).toBeNull();
   });
 
   it('takes the commit types from the config', () => {

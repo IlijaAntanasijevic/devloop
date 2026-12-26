@@ -34,7 +34,7 @@ export function copy(plugin, project, { ci = false, replace = [] } = {}) {
   const cfg = loadConfig(project);
   const files = targets(plugin, cfg, ci).map((t) => ({ ...t, state: stateOf(project, t) }));
   const unknown = replace.filter((p) => !files.some((f) => f.path === p && f.state === 'differs'));
-  if (unknown.length) throw new Error(`--replace sme samo fajlove koji se razlikuju: ${unknown.join(', ')}`);
+  if (unknown.length) throw new Error(`--replace takes only files that differ: ${unknown.join(', ')}`);
   const written = [];
   const kept = [];
   for (const f of files) {
@@ -68,32 +68,32 @@ const compile = (re, at) => {
   try {
     new RegExp(re);
   } catch (e) {
-    throw new Error(`${at}: regex se ne prevodi (${e.message})`);
+    throw new Error(`${at}: the regex does not compile (${e.message})`);
   }
 };
 
 function checkByPath(list, at) {
-  if (!Array.isArray(list)) throw new Error(`${at}: očekivan niz`);
+  if (!Array.isArray(list)) throw new Error(`${at}: expected an array`);
   list.forEach((e, i) => {
     const ok = isObject(e) && Object.keys(e).every((k) => k === 'pattern' || k === 'skills') && typeof e.pattern === 'string'
       && Array.isArray(e.skills) && e.skills.length > 0 && e.skills.every((s) => typeof s === 'string');
-    if (!ok) throw new Error(`${at}[${i}]: očekivan { "pattern": "<regex>", "skills": ["<skill>", ...] }`);
+    if (!ok) throw new Error(`${at}[${i}]: expected { "pattern": "<regex>", "skills": ["<skill>", ...] }`);
     compile(e.pattern, `${at}[${i}].pattern`);
   });
 }
 
 // Only keys and types the defaults know: the reader would silently ignore a typo, and a broken regex would fail every later check.
 export function validate(patch, base = DEFAULTS, path = '') {
-  if (!isObject(patch)) throw new Error(`${path || 'konfig'}: očekivan objekat`);
+  if (!isObject(patch)) throw new Error(`${path || 'config'}: expected an object`);
   for (const [k, v] of Object.entries(patch)) {
     const at = path ? `${path}.${k}` : k;
-    if (!Object.hasOwn(base, k)) throw new Error(`${at}: nepoznat ključ`);
+    if (!Object.hasOwn(base, k)) throw new Error(`${at}: unknown key`);
     const def = base[k];
     if (at === 'skills.byPath') checkByPath(v, at);
     else if (isObject(def)) validate(v, def, at);
     else if (Array.isArray(def)) {
-      if (!Array.isArray(v) || !v.every((s) => typeof s === 'string')) throw new Error(`${at}: očekivan niz tekstova`);
-    } else if (typeof v !== typeof def) throw new Error(`${at}: očekivan ${typeof def === 'number' ? 'broj' : 'tekst'}`);
+      if (!Array.isArray(v) || !v.every((s) => typeof s === 'string')) throw new Error(`${at}: expected an array of strings`);
+    } else if (typeof v !== typeof def) throw new Error(`${at}: expected a ${typeof def}`);
     if (at === 'git.branch') compile(v, at);
   }
 }
@@ -107,7 +107,7 @@ export function mergeConfig(project, patch) {
     try {
       own = JSON.parse(readFileSync(file, 'utf8'));
     } catch (e) {
-      throw new Error(`${CONFIG_FILE} nije ispravan JSON: ${e.message}`);
+      throw new Error(`${CONFIG_FILE} is not valid JSON: ${e.message}`);
     }
   }
   const next = merge(own, patch);

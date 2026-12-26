@@ -7,7 +7,7 @@ export function terminal(input: Readable, output: Writable): Pick<Deps, 'ask' | 
   const rl = createInterface({ input, output });
   // Status of the step now running; readline emits 'line' only while no question waits for an answer.
   let status = '';
-  rl.on('line', () => output.write(['Nijedno pitanje ne čeka.', status && `${status}.`, 'Ctrl+C za prekid.'].filter(Boolean).join(' ') + '\n'));
+  rl.on('line', () => output.write(['No question is waiting.', status && `${status}.`, 'Ctrl+C to quit.'].filter(Boolean).join(' ') + '\n'));
 
   let asking: Promise<unknown> = Promise.resolve();
   // Reviewers run in parallel, so questions are queued one at a time.
@@ -28,14 +28,14 @@ export function terminal(input: Readable, output: Writable): Pick<Deps, 'ask' | 
       });
     },
     // An agent's question, shown like AskUserQuestion: offered answers, your own answer, or stop.
-    answer(agent, q) {
+    answer(agent, q, n, total) {
       return serial(async () => {
         const menu = q.options.map((o, i) => `  [${i + 1}] ${o.label}: ${o.description}`).join('\n');
         for (;;) {
-          const a = (await rl.question(`\n${agent} pita: ${q.question}\n${menu}\n  [d] drugi odgovor\n  [s] stani\n> `)).trim().toLowerCase();
+          const a = (await rl.question(`\n${agent} asks (question ${n} of ${total}, ${total - n} left after it): ${q.question}\n${menu}\n  [o] other answer\n  [s] stop\n> `)).trim().toLowerCase();
           if (a === 's') return null;
-          if (a === 'd') {
-            const own = (await rl.question('Tvoj odgovor: ')).trim();
+          if (a === 'o') {
+            const own = (await rl.question('Your answer: ')).trim();
             if (own) return own;
             continue;
           }

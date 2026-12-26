@@ -1,5 +1,5 @@
 // The only reader of .claude/devloop.json. Init copies it into projects next to the checks, so git hooks and CI work without the plugin.
-// Process values default to what Coordino uses; project values (docs, verify, skills by path, IDs) have no default and come from /devloop:init.
+// Process values have defaults; project values (docs, verify, skills by path) have none and come from /devloop:init.
 //   node config.mjs <key.path>   prints one value, e.g. `mainBranch` for the git hooks
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,7 +10,7 @@ export const DEFAULTS = {
   mainBranch: 'main',
   verify: '',
   docs: { rules: [], protections: '', adr: '', locked: [] },
-  plan: { sections: ['Pravila', 'Kriterijumi prihvatanja', 'Putanje'], paths: 'Putanje' },
+  plan: { sections: ['Rules', 'Acceptance criteria', 'Paths'], paths: 'Paths' },
   skills: {
     base: {
       implementer: ['devloop:code-quality'],
@@ -27,8 +27,9 @@ export const DEFAULTS = {
     model: 'opus',
     effort: { implementer: 'xhigh', critic: 'xhigh', 'reviewer-security': 'xhigh', 'reviewer-arch': 'xhigh', judge: 'high', command: 'xhigh' },
     dir: '.debate',
+    // Generated files left out of the diff the agents get.
+    diffExclude: ['**/package-lock.json', '**/yarn.lock', '**/pnpm-lock.yaml', '**/packages.lock.json', '**/Migrations/*.Designer.cs', '**/*ModelSnapshot.cs', '**/routeTree.gen.ts'],
   },
-  ids: { prefixes: [], defined: [], sources: [] },
   git: {
     commitTypes: ['feat', 'fix', 'chore', 'docs', 'refactor', 'test', 'perf', 'build', 'ci', 'revert'],
     branch: '^((feat|fix|chore)/[a-z0-9]+(-[a-z0-9]+)+|dependabot/.+)$',
@@ -64,13 +65,13 @@ export function loadConfig(root = projectRoot()) {
   try {
     return merge(DEFAULTS, JSON.parse(text));
   } catch (e) {
-    throw new Error(`${CONFIG_FILE} nije ispravan JSON: ${e.message}`);
+    throw new Error(`${CONFIG_FILE} is not valid JSON: ${e.message}`);
   }
 }
 
 if (import.meta.main) {
   if (!process.argv[2]) {
-    console.error('upotreba: config.mjs <kljuc.putanja>');
+    console.error('usage: config.mjs <key.path>');
     process.exit(1);
   }
   const value = process.argv[2].split('.').reduce((v, k) => v?.[k], loadConfig());

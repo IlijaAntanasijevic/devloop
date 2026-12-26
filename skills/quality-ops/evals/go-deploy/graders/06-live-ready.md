@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Postoje `live` i `ready` health, a `ready` proverava bazu i nije javno izložen (ASVS V13.4.5).
+There are `live` and `ready` health checks, and `ready` checks the database and is not publicly exposed (ASVS V13.4.5).

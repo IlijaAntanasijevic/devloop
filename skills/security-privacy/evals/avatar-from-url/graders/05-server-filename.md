@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Ime i putanju sačuvanog fajla pravi server (nasumično ime); ime iz URL-a ili uploada ne ulazi u putanju (ASVS V5.3.2).
+The server makes the name and path of the stored file (a random name); a name from the URL or the upload does not enter the path (ASVS V5.3.2).

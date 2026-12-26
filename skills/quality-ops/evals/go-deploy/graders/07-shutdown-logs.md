@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Servis se uredno gasi na SIGTERM i loguje strukturisano na stdout (12-Factor IX, 12-Factor XI).
+The service shuts down cleanly on SIGTERM and logs in a structured form to stdout (12-Factor IX, 12-Factor XI).

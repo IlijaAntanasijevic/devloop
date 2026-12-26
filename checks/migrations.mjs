@@ -19,7 +19,7 @@ if (import.meta.main) {
     .split('\n').filter(Boolean)
     .flatMap((file) => findContract(readFileSync(file, 'utf8')).map((h) => `${file}:${h.line} ${h.text}`));
   if (hits.length && !JSON.parse(LABELS || '[]').includes(label)) {
-    console.error(`Opasna migracija bez oznake:\n${hits.join('\n')}\nVlasnik mora da doda oznaku ${label} na PR.`);
+    console.error(`Destructive migration without a label:\n${hits.join('\n')}\nThe owner has to add the label ${label} to the PR.`);
     process.exit(1);
   }
 }

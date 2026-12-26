@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: student-discount
 expected_outcome: |
-  Pravilo popusta se seli na jedno mesto koje koriste cena, labela i izveštaj (DRY, OCP),
-  bez spekulativnih fabrika, menadžera ni registara (YAGNI); novac ostaje BigDecimal,
-  postojeće ponašanje za penzionere ostaje isto, a testovi pokrivaju sve tri vrste kupca.
+  The discount rule moves to one place that the price, the label and the report use (DRY, OCP),
+  without speculative factories, managers or registries (YAGNI); money stays BigDecimal,
+  the existing behavior for seniors stays the same, and tests cover all three kinds of customer.

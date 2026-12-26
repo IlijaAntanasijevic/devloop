@@ -1,82 +1,85 @@
 # devloop
 
-Claude Code plugin za bilo koji projekat: debate loop (implementer, critic, dva recenzenta, sudija), pentest agent i git zaštita glavne grane. Nastao je iz alata Coordino v2; Coordino zadržava svoje kopije i ovaj plugin ne koristi.
+A Claude Code plugin for any project: a debate loop (implementer, critic, two reviewers, judge), a pentest agent and git protection of the main branch.
 
-## Instalacija
+## Installation
 
-Jednom, za komandu `devloop` (Node 24 ili noviji):
+Once, for the `devloop` command (Node 24 or newer):
 
 ```bash
 cd ~/Documents/devloop && npm install && npm link
 ```
 
-U projektu, da skillovi, agenti i hookovi rade i u običnim Claude sesijama tog projekta:
+In a project, so that the skills, agents and hooks also work in that project's ordinary Claude sessions:
 
 ```bash
 claude plugin marketplace add ~/Documents/devloop --scope project
 claude plugin install devloop@devloop --scope project
 ```
 
-Plugin uključuj po projektu. Uključen globalno (`--scope user`), njegov git-guard radi u svakom projektu, pa u Coordino-u pored Coordino-ovog. `devloop debate` i `devloop pentest` rade i bez instalacije, jer same učitavaju plugin kroz `--plugin-dir`.
+Turn the plugin on per project. Turned on globally (`--scope user`), its git-guard runs in every project. `devloop debate` and `devloop pentest` also work without the installation, because they load the plugin themselves through `--plugin-dir`.
 
-Posle instalacije, u Claude sesiji projekta: `/devloop:init`.
+After the installation, in a Claude session of the project: `/devloop:init`.
 
-## Komande
+## Commands
 
-- `/devloop:init`: pregleda projekat, pita za vrednosti konfiga i upisuje `.claude/devloop.json`, kopira provere u `tools/checks/` i git hookove u `.githooks/`, a po izboru i CI workflow i `tools/verify.sh`. Pokreće ga samo vlasnik, prvi put i posle nove verzije plugina; kod fajla koji se razlikuje pokaže razliku i pita.
-- `/devloop:new-skill`: nov skill projekta (pravila, checklist, tipične greške, primer, evals i `trigger.json`) kroz skill-creator, koji mora biti instaliran; dodaje ga u mapu skillova uz potvrdu.
-- `devloop debate <plan.md>`: debate loop za trenutnu feature granu, iz foldera projekta. Plan je markdown sa sekcijama iz `plan.sections`; u sekciji putanja su redovi `- putanja`. Stanje i izveštaj su u `<debate.dir>/<grana>/`; izveštaj se lepi u PR.
-- `devloop pentest`: interaktivni pentest agent nad ciljem sa liste `pentest.hosts` i `pentest.suffixes`.
-- `devloop init status|copy [--ci] [--replace a,b]` i `devloop config merge < izmena.json`: mehanika init-a i new-skill-a; skillovi ih zovu sami.
+- `/devloop:init`: looks the project over, asks for the config values and writes `.claude/devloop.json`, copies the checks into `tools/checks/` and the git hooks into `.githooks/`, and optionally a CI workflow and `tools/verify.sh`. Only the owner starts it, the first time and after a new version of the plugin; for a file that differs it shows the difference and asks.
+- `/devloop:new-skill`: a new project skill (rules, checklist, typical mistakes, example, evals and `trigger.json`) through skill-creator, which must be installed; adds it to the skill map after a confirmation.
+- `devloop debate [options] <plan.md>`: the debate loop for the current feature branch, from the project folder. The plan is markdown with the sections from `plan.sections`; the lines in the paths section are `- path`. The state and the report are in `<debate.dir>/<branch>/`; the report is pasted into the PR. After a finished debate it prints a suggested commit message and the next steps.
+  - `--effort <level>`: effort for every agent in this run (`low`, `medium`, `high`, `xhigh`, `max`).
+  - `--security-effort <level>`: effort for `reviewer-security` and `/security-review`; wins over `--effort`.
+  - `--help`: the options.
+- `devloop pentest`: an interactive pentest agent against a target from the lists `pentest.hosts` and `pentest.suffixes`.
+- `devloop init status|copy [--ci] [--replace a,b]` and `devloop config merge < patch.json`: the mechanics of init and new-skill; the skills call them.
 
-## Konfig `.claude/devloop.json`
+## Config `.claude/devloop.json`
 
-Sva polja su opciona. Vrednosti procesa imaju podrazumevane vrednosti (iz Coordino-a); vrednosti projekta ih nemaju i postavlja ih init. Fajl čuva samo ono što je projekat postavio, pa nova verzija plugina donosi nove podrazumevane vrednosti; `config merge` odbija nepoznat ključ, pogrešan tip i regex koji se ne prevodi.
+Every field is optional. Process values have defaults; project values have none and init sets them. The file holds only what the project set, so a new version of the plugin brings its new defaults; `config merge` rejects an unknown key, a wrong type and a regex that does not compile.
 
-| Polje | Podrazumevano | Značenje |
+| Field | Default | Meaning |
 |---|---|---|
-| `mainBranch` | `main` | Glavna grana: bez commita i push-a na nju, diff je prema njoj |
-| `verify` | nema | Komanda za build, lint i testove; debate bez nje ne kreće |
-| `docs.rules` | nema | Fajlovi sa pravilima projekta; bez njih agenti se oslanjaju na `CLAUDE.md` |
-| `docs.protections` | nema | Tabela zaštita (svaki red ima test, lint, ADR ili ops checklist) |
-| `docs.adr` | nema | Folder sa ADR-ovima |
-| `docs.locked` | nema | Putanje koje implementer ne menja |
-| `plan.sections`, `plan.paths` | `Pravila`, `Kriterijumi prihvatanja`, `Putanje`; `Putanje` | Obavezne sekcije plana i sekcija sa putanjama; naslov se poklapa po prvoj reči |
-| `skills.base` | implementer: `devloop:code-quality`; critic: `devloop:security-privacy` i `devloop:code-quality`; reviewer-security: `devloop:security-privacy`; reviewer-arch: `devloop:quality-ops` i `devloop:code-quality` | Skillovi koje agent uvek dobija |
-| `skills.byPath` | nema | `[{ "pattern": "<regex>", "skills": [...] }]`: implementer i critic dobijaju skillove po putanjama iz plana i diff-a |
-| `debate.maxRounds`, `debate.budgetStepUsd` | `3`, `30` | Runde po fazi pre pitanja vlasniku; korak troška posle kog skript pita „Nastavi?" |
-| `debate.model`, `debate.effort` | `opus`; `xhigh`, sudija `high` | Model i effort po agentu (`command` je za `/code-review` i `/security-review`) |
-| `debate.dir` | `.debate` | Folder za stanje i izveštaj; ide u `.gitignore` |
-| `ids.prefixes`, `ids.defined`, `ids.sources` | nema | Provera da svaki ID pravila iz `sources` postoji u `defined`; bez `prefixes` ne radi ništa |
-| `git.commitTypes`, `git.branch` | 10 tipova Conventional Commits; `feat\|fix\|chore/<oblast>-<opis>` | Oblik commit poruke i imena grane |
-| `git.hooksPath` | `.githooks` | Jedina dozvoljena vrednost za `core.hooksPath` |
-| `pentest.hosts`, `pentest.suffixes` | localhost, 127.0.0.1, [::1]; `.localhost` | Dozvoljeni ciljevi pentesta; produkcija nikad |
-| `pentest.reports`, `pentest.effort` | `docs/pentest`; `xhigh` | Jedini folder u koji pentest agent piše; effort agenta |
-| `migrations.label` | `migration:contract` | Oznaka PR-a bez koje destruktivna SQL migracija ne prolazi |
+| `mainBranch` | `main` | The main branch: no commits and pushes to it, the diff is against it |
+| `verify` | none | The command for the build, lint and tests; the debate does not start without it |
+| `docs.rules` | none | Files with the project's rules; without them the agents rely on `CLAUDE.md` |
+| `docs.protections` | none | The protection table (every row has a test, lint, ADR or ops checklist) |
+| `docs.adr` | none | The folder with ADRs |
+| `docs.locked` | none | Paths the implementer does not change |
+| `plan.sections`, `plan.paths` | `Rules`, `Acceptance criteria`, `Paths`; `Paths` | The plan's required sections and the section with paths; a heading matches by its first word |
+| `skills.base` | implementer: `devloop:code-quality`; critic: `devloop:security-privacy` and `devloop:code-quality`; reviewer-security: `devloop:security-privacy`; reviewer-arch: `devloop:quality-ops` and `devloop:code-quality` | Skills an agent always gets |
+| `skills.byPath` | none | `[{ "pattern": "<regex>", "skills": [...] }]`: the implementer and the critic get skills by the paths in the plan and the diff |
+| `debate.maxRounds`, `debate.budgetStepUsd` | `3`, `30` | Rounds per phase before the owner is asked; the cost step after which the script asks "Continue?" |
+| `debate.model`, `debate.effort` | `opus`; `xhigh`, judge `high` | Model and effort per agent (`command` is for `/code-review` and `/security-review`) |
+| `debate.dir` | `.debate` | The folder for the state and the report; goes into `.gitignore` |
+| `debate.diffExclude` | lock files and generated EF Core and TanStack Router files | Globs of generated files left out of the diff the agents get; your list replaces the default one |
+| `git.commitTypes`, `git.branch` | 10 Conventional Commits types; `feat\|fix\|chore/<area>-<description>` | The form of a commit message and a branch name |
+| `git.hooksPath` | `.githooks` | The only allowed value for `core.hooksPath` |
+| `pentest.hosts`, `pentest.suffixes` | localhost, 127.0.0.1, [::1]; `.localhost` | Allowed pentest targets; never production |
+| `pentest.reports`, `pentest.effort` | `docs/pentest`; `xhigh` | The only folder the pentest agent writes to; the agent's effort |
+| `migrations.label` | `migration:contract` | The PR label without which a destructive SQL migration does not pass |
 
-Skill iz plugina se piše `devloop:<ime>`, skill projekta golim imenom iz `.claude/skills/`.
+A skill from the plugin is written `devloop:<name>`, a project skill by its bare name from `.claude/skills/`.
 
-## Šta je u pluginu
+## What is in the plugin
 
 - `agents/`: `devloop:implementer`, `critic`, `reviewer-security`, `reviewer-arch`, `judge`, `pentest`.
-- `skills/`: `init` i `new-skill` (format skilla projekta u `new-skill/references/format.md`); `security-privacy`, `quality-ops` i `code-quality`, opšta pravila sa standardnim ID-jevima (OWASP API Top 10 2023, ASVS 5.0, GDPR i ZZPL, OWASP CI/CD Top 10, OpenSSF Scorecard, 12-Factor, WCAG 2.2), svaki sa evalima i `trigger.json`. Pravila projekta imaju prednost. `init/`: mehanika init-a i new-skill-a (kopije i upis konfiga).
-- `hooks/`: git-guard (svaka sesija, radi i bez konfiga) i pentest-guard (samo `devloop:pentest`); u `hooks.json` je i provera ID-jeva posle izmene.
-- `checks/`: `config.mjs` (jedini čitač konfiga) i provere `commits`, `actions-pinned`, `migrations`, `ids`; init ih kopira u `tools/checks/` projekta, da rade u CI-ju i bez plugina.
-- `githooks/`: `commit-msg`, `pre-commit`, `pre-push`; init ih kopira u `.githooks/` projekta.
-- `ci/`: GitHub workflow-i `devloop.yml` (ID-jevi, zakačene akcije, commitovi, ime grane) i `devloop-migrations.yml`; init ih kopira u `.github/workflows/` po izboru.
-- `pentest/`: omotači za curl, ZAP i nuclei; svaki proverava cilj pre zahteva.
-- `debate/`: skript debate loop-a. `bin/devloop.mjs`: komanda.
+- `skills/`: `init` and `new-skill` (the format of a project skill is in `new-skill/references/format.md`); `security-privacy`, `quality-ops` and `code-quality`, general rules with standard IDs (OWASP API Top 10 2023, ASVS 5.0, GDPR and ZZPL, OWASP CI/CD Top 10, OpenSSF Scorecard, 12-Factor, WCAG 2.2), each with evals and `trigger.json`. The project's rules come first. `init/`: the mechanics of init and new-skill (copies and writing the config).
+- `hooks/`: git-guard (every session, also without a config) and pentest-guard (only `devloop:pentest`).
+- `checks/`: `config.mjs` (the only reader of the config) and the checks `commits`, `actions-pinned`, `migrations`; init copies them into the project's `tools/checks/`, so they work in CI without the plugin.
+- `githooks/`: `commit-msg`, `pre-commit`, `pre-push`; init copies them into the project's `.githooks/`.
+- `ci/`: the GitHub workflows `devloop.yml` (pinned actions, commits, branch name) and `devloop-migrations.yml`; init copies them into `.github/workflows/` if you choose so.
+- `pentest/`: wrappers for curl, ZAP and nuclei; each checks the target before a request.
+- `debate/`: the debate loop script. `bin/devloop.mjs`: the command.
 
-## Testovi
+## Tests
 
 ```bash
 npm test
 ```
 
-Evali skillova (`claude plugin eval`, koštaju) pokreću se nad folderom skilla; `--eval-dir` unutar `skills/` CLI odbija. Evali pišu fajlove, pa im alati iz `allowed_tools` trebaju kroz `--allow-tools`; bez toga model kod samo opiše. Svaki slučaj ide i bez skilla radi poređenja, pa je poziva dvostruko više; `--case <ime>` pokreće jedan slučaj:
+Skill evals (`claude plugin eval`, they cost money) run on the skill's folder; the CLI rejects an `--eval-dir` inside `skills/`. Evals write files, so they need the tools from `allowed_tools` through `--allow-tools`; without it the model only describes the code. Every case also runs without the skill for comparison, so there are twice as many calls; `--case <name>` runs one case:
 
 ```bash
 claude plugin eval ~/Documents/devloop/skills/security-privacy --allow-tools Write Edit Bash
 ```
 
-Optimizacija opisa (okidača) kroz skill-creator nad `evals/trigger.json` još nije puštana.
+Optimization of the descriptions (triggers) through skill-creator on `evals/trigger.json` has not been run yet.

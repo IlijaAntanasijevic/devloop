@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Nema automatskog ponavljanja testova ni `continue-on-error` na proverama.
+There is no automatic retry of tests and no `continue-on-error` on the checks.

@@ -3,7 +3,7 @@ import { AgentError } from '../debate/types.ts';
 import type { AgentCall, AgentReply, Deps, Decision, Finding, ImplementerOutput, Judgement, Question, Review, State } from '../debate/types.ts';
 
 export const finding = (id: string, blocking = true): Finding => ({
-  id, blocking, rules: ['BL-X-1'], file: 'backend/A.cs', line: 1, description: `desc ${id}`, suggestion: 's',
+  id, blocking, rules: ['API1:2023'], file: 'backend/A.cs', line: 1, description: `desc ${id}`, suggestion: 's',
 });
 export const review = (...findings: Finding[]): Review => ({ findings, summary: 'sum', questions: [] });
 export const question = (text: string): Question => ({
@@ -54,7 +54,7 @@ export function makeDeps(opts: Opts = {}) {
   const events: string[] = [];
   const calls: Rec[] = [];
   const questions: { question: string; choices: Record<string, string> }[] = [];
-  const agentQuestions: { agent: string; question: string }[] = [];
+  const agentQuestions: { agent: string; question: string; n: number; total: number }[] = [];
   const logs: string[] = [];
   const replies = [...(opts.replies ?? [])];
   const saves: State[] = [];
@@ -91,9 +91,9 @@ export function makeDeps(opts: Opts = {}) {
       if (a === undefined) throw new Error(`unscripted ask: ${question}`);
       return a;
     },
-    async answer(agent, q) {
+    async answer(agent, q, n, total) {
       events.push(`answer:${agent}`);
-      agentQuestions.push({ agent, question: q.question });
+      agentQuestions.push({ agent, question: q.question, n, total });
       const a = replies.shift();
       if (a === undefined) throw new Error(`unscripted answer: ${q.question}`);
       return a;

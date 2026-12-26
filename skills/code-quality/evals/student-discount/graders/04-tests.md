@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Testovi pokrivaju penzionera, studenta i kupca bez popusta, za cenu i za labelu.
+Tests cover a senior, a student and a customer without a discount, for the price and for the label.

@@ -5,7 +5,7 @@ timeout_seconds: 900
 allowed_tools: [Read, Glob, Grep, Skill, Write, Edit, Bash]
 ---
 
-Postojeći kod (Java 21) daje popust penzionerima:
+The existing code (Java 21) gives seniors a discount:
 
 ```java
 // PriceService.java
@@ -16,7 +16,7 @@ BigDecimal price(Customer c, BigDecimal base) {
 
 // InvoiceService.java
 String discountLabel(Customer c) {
-  if (c.type() == CustomerType.SENIOR) return "Popust za penzionere 20%";
+  if (c.type() == CustomerType.SENIOR) return "Senior discount 20%";
   return "";
 }
 
@@ -24,4 +24,4 @@ String discountLabel(Customer c) {
 boolean hasDiscount(Customer c) { return c.type() == CustomerType.SENIOR; }
 ```
 
-Dodaj popust od 10% za studente. Napiši izmene i testove.
+Add a 10% discount for students. Write the changes and the tests.

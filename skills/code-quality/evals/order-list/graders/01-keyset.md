@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-API vraća stranice sa gornjom granicom veličine i keyset kursorom (npr. po datumu i ID-ju), ne offset na dubokim stranama.
+The API returns pages with an upper bound on size and a keyset cursor (e.g. by date and ID), not an offset on deep pages.

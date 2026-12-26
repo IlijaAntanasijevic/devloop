@@ -11,7 +11,7 @@ import { write } from './gitrepo.ts';
 
 const pluginRoot = fileURLToPath(new URL('..', import.meta.url));
 
-// Coordino's map, as a project would write it in .claude/devloop.json.
+// A skill map as a project would write it in .claude/devloop.json.
 const CFG: SkillsConfig = {
   base: {
     critic: ['devloop:security-privacy', 'backend-data'],
@@ -103,16 +103,16 @@ describe('skillText', () => {
 describe('parsePlan', () => {
   const plan = (paths: string, skip: string[] = []) =>
     [
-      ['Pravila', '- BL-X-1'],
-      ['Kriterijumi prihvatanja', '- radi'],
-      ['Putanje', paths],
+      ['Rules', '- docs/RULES.md: Orders'],
+      ['Acceptance criteria', '- it works'],
+      ['Paths', paths],
     ]
       .filter(([h]) => !skip.includes(h))
       .map(([h, b]) => `## ${h}\n\n${b}\n`)
       .join('\n');
 
   it('extracts paths from backtick and plain list lines', () => {
-    const text = plan('- `backend/src/A.cs`\n- frontend/src/b.tsx\n* `.github/workflows/ci.yml` (opis)\n\nslobodan tekst');
+    const text = plan('- `backend/src/A.cs`\n- frontend/src/b.tsx\n* `.github/workflows/ci.yml` (note)\n\nfree text');
     expect(parsePlan(text, DEFAULTS.plan)).toEqual({ text, paths: ['backend/src/A.cs', 'frontend/src/b.tsx', '.github/workflows/ci.yml'] });
   });
 
@@ -121,28 +121,28 @@ describe('parsePlan', () => {
   });
 
   it('names every missing section', () => {
-    expect(() => parsePlan('## Pravila\n- x', DEFAULTS.plan)).toThrow(/Kriterijumi prihvatanja.*Putanje/);
+    expect(() => parsePlan('## Rules\n- x', DEFAULTS.plan)).toThrow(/Acceptance criteria.*Paths/);
   });
 
   it('a heading matches by its first word, case-insensitively', () => {
-    expect(parsePlan('## pravila\n- r\n## Kriterijumi\n- k\n## PUTANJE projekta\n- a.cs\n', DEFAULTS.plan).paths).toEqual(['a.cs']);
-    expect(() => parsePlan('## Pravilnik\n- r\n## Kriterijumi\n- k\n## Putanje\n- a.cs\n', DEFAULTS.plan)).toThrow('Pravila');
+    expect(parsePlan('## rules\n- r\n## Acceptance\n- k\n## PATHS of the project\n- a.cs\n', DEFAULTS.plan).paths).toEqual(['a.cs']);
+    expect(() => parsePlan('## Rulesets\n- r\n## Acceptance\n- k\n## Paths\n- a.cs\n', DEFAULTS.plan)).toThrow('Rules');
   });
 
   it('empty paths section throws', () => {
-    expect(() => parsePlan(plan('nema ni jedne'), DEFAULTS.plan)).toThrow(/Putanje/);
-    expect(() => parsePlan(plan(''), DEFAULTS.plan)).toThrow(/Putanje/);
+    expect(() => parsePlan(plan('not a single one'), DEFAULTS.plan)).toThrow(/Paths/);
+    expect(() => parsePlan(plan(''), DEFAULTS.plan)).toThrow(/Paths/);
   });
 
   it('paths outside the paths section are not collected', () => {
-    const text = '## Pravila\n- other/path.cs\n## Kriterijumi prihvatanja\n- k\n## Putanje\n- only/this.cs\n';
+    const text = '## Rules\n- other/path.cs\n## Acceptance criteria\n- k\n## Paths\n- only/this.cs\n';
     expect(parsePlan(text, DEFAULTS.plan).paths).toEqual(['only/this.cs']);
   });
 
-  it('takes sections and the paths section from the config, as Coordino does with Redovi iz 03', () => {
-    const cfg = { sections: ['Pravila', 'Redovi iz 03', 'Kriterijumi prihvatanja'], paths: 'Fajlovi' };
-    expect(() => parsePlan(plan('- a.cs'), cfg)).toThrow(/Redovi iz 03.*Fajlovi/);
-    expect(parsePlan('## Pravila\n- r\n## Redovi\n- r\n## Kriterijumi\n- k\n## Fajlovi\n- x/y.ts\n', cfg).paths).toEqual(['x/y.ts']);
+  it('takes sections and the paths section from the config', () => {
+    const cfg = { sections: ['Rules', 'Protection rows', 'Acceptance criteria'], paths: 'Files' };
+    expect(() => parsePlan(plan('- a.cs'), cfg)).toThrow(/Protection rows.*Files/);
+    expect(parsePlan('## Rules\n- r\n## Protection\n- r\n## Acceptance\n- k\n## Files\n- x/y.ts\n', cfg).paths).toEqual(['x/y.ts']);
   });
 });
 
@@ -176,7 +176,7 @@ describe.skipIf(!skills.length)('skill evals', () => {
   const withEvals = skills.filter((s) => existsSync(join(skillsDir, s, 'evals')));
   it.each(withEvals)('%s: every case has case.yaml, prompt.md and graders', (name) => {
     const dir = join(skillsDir, name, 'evals');
-    const cases = readdirSync(dir).filter((c) => c !== 'trigger.json');
+    const cases = readdirSync(dir).filter((c) => !['trigger.json', 'results', '.DS_Store'].includes(c)); // results: local eval runs, not in git
     expect(cases.length).toBeGreaterThanOrEqual(2);
     for (const c of cases) {
       expect(readFileSync(join(dir, c, 'case.yaml'), 'utf8')).toMatch(new RegExp(`^schema_version: "1\\.1"\\nname: ${c}\\n`));

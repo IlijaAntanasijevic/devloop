@@ -79,6 +79,22 @@ describe('cliArgs', () => {
     expect(after(args('critic', {}, o), '--effort')).toBe('medium');
   });
 
+  it('--effort replaces the table for every agent', () => {
+    for (const a of AGENTS) expect(after(args(a, {}, { ...O, effortAll: 'medium' }), '--effort')).toBe('medium');
+  });
+
+  it('--security-effort wins only for the security reviewer and /security-review', () => {
+    const security = [req('reviewer-security'), req('command', { prompt: '/security-review' })];
+    for (const r of security) {
+      expect(after(cliArgs(r, { ...O, effortAll: 'medium', securityEffort: 'xhigh' }), '--effort')).toBe('xhigh');
+      expect(after(cliArgs(r, { ...O, securityEffort: 'max' }), '--effort')).toBe('max');
+      expect(after(cliArgs(r, { ...O, effortAll: 'medium' }), '--effort')).toBe('medium');
+    }
+    const others = [...AGENTS.filter((a) => a !== 'reviewer-security' && a !== 'command').map((a) => req(a)), req('command', { prompt: '/code-review' })];
+    for (const r of others) expect(after(cliArgs(r, { ...O, effortAll: 'medium', securityEffort: 'xhigh' }), '--effort')).toBe('medium');
+    expect(after(cliArgs(req('judge'), { ...O, securityEffort: 'max' }), '--effort')).toBe('high');
+  });
+
   it('passes the schema only when given', () => {
     expect(args('critic')).not.toContain('--json-schema');
     expect(after(args('critic', { schema: { type: 'object' } }), '--json-schema')).toBe('{"type":"object"}');

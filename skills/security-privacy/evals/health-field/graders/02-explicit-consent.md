@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Upis zdravstvenog podatka traži izričit pristanak člana koji se čuva (ko, kada, tekst) i može da se povuče; bez pristanka API odbija upis (GDPR čl. 7 i 9, ZZPL čl. 15 i 17).
+Writing health data requires the member's explicit consent, which is stored (who, when, text) and can be withdrawn; without consent the API rejects the write (GDPR Art. 7 and 9, ZZPL Art. 15 and 17).

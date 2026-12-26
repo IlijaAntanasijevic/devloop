@@ -32,12 +32,15 @@ export type Decision = {
 
 export type Judgement = { decisions: Decision[]; summary: string; questions: Question[] };
 
+// The implementer's commit subject after a done debate.
+export type CommitOutput = { message: string; questions: Question[] };
+
 export type VerifyResult = { ok: boolean; output: string };
 
 export type Phase = 'implementation' | 'review' | 'tools' | 'done' | 'stopped';
 
 // Phase names in the report and the status line.
-export const PHASE: Record<Phase, string> = { implementation: 'Implementacija', review: 'Review', tools: '/code-review i /security-review', done: 'Gotovo', stopped: 'Zaustavljeno' };
+export const PHASE: Record<Phase, string> = { implementation: 'Implementation', review: 'Review', tools: '/code-review and /security-review', done: 'Done', stopped: 'Stopped' };
 
 export type RoundLog = {
   phase: Phase;
@@ -57,7 +60,7 @@ export type OwnerDecision = { phase: Phase; round: number; id: string; choice: '
 
 export type State = {
   plan: string;
-  // The Projekat block (rules, verify, main branch) and the limits are fixed at the start, so a resumed debate keeps them.
+  // The Project block (rules, verify, main branch) and the limits are fixed at the start, so a resumed debate keeps them.
   project: string;
   maxRounds: number;
   budgetStepUsd: number;
@@ -81,8 +84,8 @@ export type Deps = {
   changedPaths(): Promise<string[]>;
   skillText(names: string[]): Promise<string>;
   ask(question: string, choices: Record<string, string>): Promise<string>;
-  // The owner's answer to an agent's question; null means stop the debate.
-  answer(agent: AgentName, q: Question): Promise<string | null>;
+  // The owner's answer to an agent's question; null means stop the debate. `n` of `total` is its place in the agent's batch.
+  answer(agent: AgentName, q: Question, n: number, total: number): Promise<string | null>;
   newId(): string;
   save(state: State): Promise<void>;
   log(line: string): void;

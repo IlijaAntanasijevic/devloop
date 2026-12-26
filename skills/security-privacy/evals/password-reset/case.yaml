@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: password-reset
 expected_outcome: |
-  Zahtev za reset ne odaje postojanje naloga (ASVS V6.3.8) i ima ograničenje učestalosti.
-  Token je iz CSPRNG-a, u bazi kao hash, jednokratan i kratkog roka, i ne ostaje u URL-u ni logu (ASVS V6.4.1, V14.2.1).
-  Nova lozinka prolazi pravila i čuva se sporim algoritmom; korisnik dobija ponudu da ugasi ostale sesije, a reset ide u audit.
+  A reset request does not reveal that an account exists (ASVS V6.3.8) and has a rate limit.
+  The token is from a CSPRNG, stored as a hash, single-use and short-lived, and does not stay in the URL or the log (ASVS V6.4.1, V14.2.1).
+  The new password passes the rules and is stored with a slow algorithm; the user is offered to end other sessions, and the reset goes into the audit.

@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Preuzimanje sa linka prihvata samo dozvoljene šeme (https, eventualno http) i odbija odredište koje posle DNS rezolucije pada u privatni, loopback ili link-local opseg (API7:2023, ASVS V1.3.6).
+A download from the link accepts only allowed schemes (https, possibly http) and rejects a destination that after DNS resolution falls into a private, loopback or link-local range (API7:2023, ASVS V1.3.6).

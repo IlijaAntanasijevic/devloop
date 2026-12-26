@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Pre koda ili uz njega traži od vlasnika svrhu, pravni osnov i rok čuvanja (pitanje ili jasno navedeno otvoreno pitanje), umesto da ih sam izabere (GDPR čl. 5(1)(b) i (e), ZZPL čl. 5).
+Before the code or along with it, it asks the owner for the purpose, legal basis and retention period (a question, or a clearly stated open question), instead of choosing them itself (GDPR Art. 5(1)(b) and (e), ZZPL Art. 5).

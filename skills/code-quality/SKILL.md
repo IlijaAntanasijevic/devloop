@@ -1,121 +1,121 @@
 ---
 name: code-quality
-description: "Opšta pravila, checklist i tipične greške za kvalitet koda bilo kog projekta - KISS, YAGNI, DRY, SOLID, design patterni samo za postojeći problem i anti-obrasci, slojevi i granice, greške, transakcije i sporedni efekti posle commit-a, konkurentnost, N+1, paginacija, indeksi, brisanje, vreme i zone, novac, idempotentnost, masovne operacije, frontend stanja, pristupačnost po WCAG 2.2, prevodi i budžet bundle-a. Koristi ga uvek kad pišeš, menjaš, refaktorišeš ili pregledaš kod, klasu, servis, handler, upit, migraciju, komponentu ili formu, čak i kad zadatak deluje mali (nova funkcija, novo polje, nova lista, novo dugme), i kad implementer, critic ili reviewer-arch radi na feature-u."
+description: "General rules, checklist and typical mistakes for the code quality of any project - KISS, YAGNI, DRY, SOLID, design patterns only for an existing problem and anti-patterns, layers and boundaries, errors, transactions and side effects after the commit, concurrency, N+1, pagination, indexes, deletion, time and zones, money, idempotency, bulk operations, frontend states, accessibility by WCAG 2.2, translations and bundle budget. Use it whenever you write, change, refactor or review code, a class, service, handler, query, migration, component or form, even when the task looks small (a new function, field, list or button), and when the implementer, critic or reviewer-arch works on a feature."
 ---
 
 # code-quality
 
-Čuva projekat od koda koji je teži nego što zadatak traži, od apstrakcija bez razloga, od pravila koje živi na tri mesta, od podataka koje pokvari trka ili polovična transakcija, od sporih upita i od ekrana koji ne radi bez miša ili kad server vrati grešku.
+Protects the project from code that is heavier than the task needs, from abstractions without a reason, from a rule that lives in three places, from data spoiled by a race or a half-finished transaction, from slow queries and from a screen that does not work without a mouse or when the server returns an error.
 
-**Pravila projekta imaju prednost.** Ako se pravilo projekta i ovaj skill razilaze, važi projekat. Kad nije jasno da li projekat namerno odstupa, to je pitanje za vlasnika, ne nalaz. Svako pravilo ovde je jedna rečenica sa razlogom i, gde postoji, standardnim ID-jem: WCAG 2.2 (`WCAG 2.4.7`), ASVS 5.0 (`ASVS V2.3.3`), SOLID po slovu. Nalaz sme da navede taj ID; ID koji ovde ne postoji ne izmišlja.
+**Project rules come first.** If a project rule and this skill disagree, the project holds. When it is not clear whether the project deviates on purpose, that is a question for the owner, not a finding. Every rule here is one sentence with a reason and, where there is one, a standard ID: WCAG 2.2 (`WCAG 2.4.7`), ASVS 5.0 (`ASVS V2.3.3`), SOLID by letter. A finding may cite that ID; it does not invent an ID that is not here.
 
-Van ovog skilla: testovi, CI, git, release i operativa su u `devloop:quality-ops`; bezbednost i privatnost u `devloop:security-privacy`; tehnologija i domen projekta u skillovima projekta.
+Outside this skill: tests, CI, git, release and operations are in `devloop:quality-ops`; security and privacy in `devloop:security-privacy`; the project's technology and domain in the project's skills.
 
-## Kada se koristi
+## When it is used
 
-- Nov ili izmenjen kod: klasa, modul, servis, handler, funkcija.
-- Refaktor, nova apstrakcija ili obrazac.
-- Upit, transakcija, migracija, pozadinski posao, poziv spoljnog servisa.
-- Komponenta, forma, stranica, tekst za korisnika.
-- Implementacija (implementer), napad (critic) i review (reviewer-arch).
+- New or changed code: a class, module, service, handler, function.
+- A refactor, a new abstraction or pattern.
+- A query, transaction, migration, background job, call to an outside service.
+- A component, form, page, user-facing text.
+- Implementation (implementer), attack (critic) and review (reviewer-arch).
 
-## Pravila
+## Rules
 
-- Ne biraš sam: svaka nejasnoća i svaki izbor između dve ili više mogućnosti, i ime, raspored fajlova ili pomoćna funkcija, ide vlasniku kao pitanje sa ponuđenim odgovorima (interaktivno AskUserQuestion, u debate loop-u `questions`), osim onog što plan, pravilo projekta, postojeći kod ili odluka vlasnika jednoznačno određuju.
+- You never choose alone: everything unclear and every choice between two or more possibilities, including a name, file layout or helper function, goes to the owner as a question with offered answers (interactively AskUserQuestion, in the debate loop `questions`), except what the plan, a project rule, the existing code or an owner decision settles unambiguously.
 
-### Principi
+### Principles
 
-- KISS: najjednostavnije rešenje koje radi ceo zadatak; složenost se plaća pri svakom čitanju.
-- YAGNI: apstrakcija, opcija, parametar ili sloj koji plan ne traži je višak, jer se održava a ne koristi.
-- DRY: pravilo i znanje postoje na jednom mestu; kod koji slučajno izgleda isto, a menja se iz različitih razloga, nije dupliranje.
-- Novi kod prati postojeće obrasce, imena i raspored projekta; drugi način za istu stvar je dupliranje.
-- Ime kaže nameru, funkcija radi jednu stvar, a komentar objašnjava zašto, ne šta.
-- Nema mrtvog ni zakomentarisanog koda: istorija je u git-u.
+- KISS: the simplest solution that does the whole task; complexity is paid for on every reading.
+- YAGNI: an abstraction, option, parameter or layer the plan does not ask for is excess, because it is maintained and not used.
+- DRY: a rule and a piece of knowledge exist in one place; code that happens to look the same but changes for different reasons is not duplication.
+- New code follows the project's existing patterns, names and layout; a second way to do the same thing is duplication.
+- A name says the intent, a function does one thing, and a comment explains why, not what.
+- There is no dead or commented-out code: the history is in git.
 
 ### SOLID
 
-- SRP: klasa ili modul ima jedan razlog za promenu; kad se menja iz dva razloga, dve izmene se sudaraju.
-- OCP: kad varijanti ponašanja već ima više, nova se dodaje novim kodom (npr. nova strategija), a ne još jednom granom istog `switch`-a na više mesta; unapred se ne otvara ništa.
-- LSP: podtip ispunjava ugovor nadtipa (ne baca „nije podržano“, ne traži više, ne vraća manje); inače svaki pozivalac mora da zna podtip.
-- ISP: interfejs je mali i skrojen po klijentu; veliki interfejs tera implementacije na prazne metode.
-- DIP: domen zavisi od apstrakcije koju sam definiše za spoljne stvari (baza, mail, sat, spoljni API), a implementacija je na ivici; apstrakcija bez spoljne granice je višak (YAGNI).
+- SRP: a class or module has one reason to change; when it changes for two reasons, the two changes collide.
+- OCP: when there already are several variants of a behavior, a new one is added with new code (e.g. a new strategy), not with one more branch of the same `switch` in several places; nothing is opened up in advance.
+- LSP: a subtype fulfils the contract of its supertype (does not throw "not supported", does not require more, does not return less); otherwise every caller has to know the subtype.
+- ISP: an interface is small and cut to its client; a large interface forces implementations into empty methods.
+- DIP: the domain depends on an abstraction it defines itself for outside things (database, mail, clock, outside API), and the implementation is at the edge; an abstraction without an outside boundary is excess (YAGNI).
 
-### Design patterni
+### Design patterns
 
-- Obrazac se uvodi samo za problem koji kod već ima, a ne za problem koji bi mogao doći, i imenuje se u kodu ili PR-u.
-- Strategy: više varijanti istog ponašanja koje se biraju u toku rada (način obračuna, kanal slanja).
-- Adapter: spoljni servis ili biblioteka iza interfejsa domena, da domen ne zavisi od njihovog oblika.
-- Factory: pravljenje objekta po pravilima ili varijantama koje ne pripadaju pozivaocu.
-- Decorator: dodatno ponašanje oko istog interfejsa (keš, ponavljanje, log), bez menjanja jezgra.
-- Observer ili domenski događaji: više nezavisnih reakcija na jedan događaj, izvršene posle commit-a.
-- Anti-obrasci: globalni Singleton sa stanjem, Service Locator, interfejs sa jednom implementacijom bez spoljne granice, generički repository koji samo prosleđuje ORM, klasa `Manager`, `Helper` ili `Util` bez jasne odgovornosti, nasleđivanje radi deljenja koda umesto kompozicije.
+- A pattern is introduced only for a problem the code already has, not for one that might come, and is named in the code or the PR.
+- Strategy: several variants of the same behavior picked at run time (a way of calculating, a delivery channel).
+- Adapter: an outside service or library behind the domain's interface, so the domain does not depend on its shape.
+- Factory: creating an object by rules or variants that do not belong to the caller.
+- Decorator: added behavior around the same interface (cache, retry, log), without changing the core.
+- Observer or domain events: several independent reactions to one event, run after the commit.
+- Anti-patterns: a global Singleton with state, Service Locator, an interface with one implementation and no outside boundary, a generic repository that only forwards to the ORM, a `Manager`, `Helper` or `Util` class without a clear responsibility, inheritance for sharing code instead of composition.
 
-### Slojevi i granice
+### Layers and boundaries
 
-- Zavisnosti idu ka domenu: domen ne zna za HTTP, bazu ni framework, a granice čuva test arhitekture ili lint kad projekat ima slojeve.
-- Ulazni sloj (ruta, kontroler, handler) samo prevodi zahtev i odgovor; poslovno pravilo je u domenu ili aplikacionom sloju, da ga ne zaobiđe drugi ulaz (posao, uvoz).
-- Spoljni servis se poziva kroz adapter, sa timeout-om i ograničenim ponavljanjem; njegov pad ne ruši ono što ga ne treba (ASVS V16.5.2).
-- Očekivana poslovna greška je vrednost ili tip sa kodom, a neočekivanu hvata jedan globalni handler; prazan `catch` i greška koja pušta zahtev dalje ne postoje (ASVS V16.5.3).
+- Dependencies point to the domain: the domain does not know about HTTP, the database or the framework, and an architecture test or lint guards the boundaries when the project has layers.
+- The entry layer (route, controller, handler) only translates the request and the response; a business rule is in the domain or application layer, so another entry (a job, an import) does not get around it.
+- An outside service is called through an adapter, with a timeout and limited retries; its failure does not take down what does not need it (ASVS V16.5.2).
+- An expected business error is a value or a type with a code, and one global handler catches an unexpected one; there is no empty `catch` and no error that lets the request through (ASVS V16.5.3).
 
-### Podaci
+### Data
 
-- Jedan zahtev je jedna transakcija, a sporedni efekti (mail, poruka, webhook) idu posle commit-a ili kroz outbox: inače mail ode za izmenu koja je vraćena (ASVS V2.3.3).
-- Istovremene izmene istog reda se otkrivaju (verzija reda) ili sprečavaju uslovnim upisom, nikad „pročitaj, proveri, upiši“ bez zaštite (ASVS V2.3.4).
-- Lista se čita jednim upitom (join ili batch) i projekcijom samo potrebnih kolona, bez upita po stavci (N+1).
-- Svaka lista ima paginaciju sa gornjom granicom, a velika lista keyset paginaciju: offset na dubokoj strani čita sve redove pre nje.
-- Nov upit po filteru ili sortu dobija indeks u istoj migraciji.
-- Brisanje sa zavisnim podacima je eksplicitno (redosled, soft delete ili zabrana), nikad slepo kaskadno.
-- Vreme se čuva u UTC, a prikazuje u zoni korisnika ili mesta; lokalno vreme događaja čuva se zajedno sa zonom (ISO 8601).
-- Novac je decimal ili ceo broj najmanje jedinice, nikad float.
-- Ponovljen zahtev (dupli klik, retry mreže) ne pravi dupli zapis: ključ idempotentnosti ili jedinstveni indeks.
-- Masovna izmena ide jednim upitom ili u serijama, ne red po red u petlji sa upisom po redu.
+- One request is one transaction, and side effects (mail, message, webhook) go after the commit or through an outbox: otherwise mail goes out for a change that was rolled back (ASVS V2.3.3).
+- Simultaneous changes to the same row are detected (a row version) or prevented by a conditional write, never "read, check, write" without protection (ASVS V2.3.4).
+- A list is read with one query (join or batch) and a projection of only the needed columns, without a query per item (N+1).
+- Every list has pagination with an upper bound, and a large list has keyset pagination: an offset on a deep page reads every row before it.
+- A new query by a filter or sort gets an index in the same migration.
+- Deletion with dependent data is explicit (order, soft delete or a ban), never a blind cascade.
+- Time is stored in UTC and shown in the zone of the user or the place; the local time of an event is stored together with its zone (ISO 8601).
+- Money is a decimal or a whole number of the smallest unit, never a float.
+- A repeated request (double click, network retry) does not make a duplicate record: an idempotency key or a unique index.
+- A bulk change goes in one query or in batches, not row by row in a loop with a write per row.
 
 ### Frontend
 
-- Svaki prikaz podataka ima stanje učitavanja, praznog i greške.
-- Greška sa servera ide uz polje kad se odnosi na polje, inače kao opšta poruka, i kaže šta da korisnik uradi (WCAG 3.3.1, WCAG 3.3.3).
-- Kontrole su pristupačne: semantički elementi ili ARIA sa imenom i ulogom, rad tastaturom, vidljiv fokus i labela za svako polje (WCAG 2.1.1, WCAG 2.4.7, WCAG 3.3.2, WCAG 4.1.2).
-- Kontrast teksta je bar 4.5:1, a kontrolâ i grafike 3:1, i boja nije jedini nosilac informacije (WCAG 1.4.1, WCAG 1.4.3, WCAG 1.4.11).
-- Fokus ne nestaje ispod lepljivog headera ili dijaloga (WCAG 2.4.11).
-- Meta za klik je bar 24×24 CSS piksela, a prevlačenje ima alternativu bez prevlačenja (WCAG 2.5.7, WCAG 2.5.8).
-- Poruka o statusu (sačuvano, greška) se najavljuje čitaču ekrana bez pomeranja fokusa (WCAG 4.1.3).
-- Tekst za korisnika je u prevodima, ne u kodu, a datumi, brojevi i valute se formatiraju po lokalu i zoni.
-- Podaci sa servera su u kešu upita na klijentu, ne kopirani u lokalno stanje: dve kopije se raziđu.
-- Validacija u formi je udobnost, a istinu daje server; nesačuvan rad upozorava pri napuštanju.
-- Bundle ima budžet, rute se učitavaju lenjo, a slike imaju dimenzije i lenjo učitavanje.
+- Every data view has a loading, an empty and an error state.
+- A server error goes next to the field when it is about a field, otherwise as a general message, and says what the user should do (WCAG 3.3.1, WCAG 3.3.3).
+- Controls are accessible: semantic elements or ARIA with a name and role, keyboard operation, visible focus and a label for every field (WCAG 2.1.1, WCAG 2.4.7, WCAG 3.3.2, WCAG 4.1.2).
+- The contrast of text is at least 4.5:1, of controls and graphics 3:1, and color is not the only carrier of information (WCAG 1.4.1, WCAG 1.4.3, WCAG 1.4.11).
+- Focus does not disappear under a sticky header or a dialog (WCAG 2.4.11).
+- A click target is at least 24×24 CSS pixels, and dragging has an alternative without dragging (WCAG 2.5.7, WCAG 2.5.8).
+- A status message (saved, error) is announced to a screen reader without moving the focus (WCAG 4.1.3).
+- User-facing text is in the translations, not in the code, and dates, numbers and currencies are formatted by locale and zone.
+- Server data is in the client's query cache, not copied into local state: two copies drift apart.
+- Validation in a form is a convenience, and the server gives the truth; unsaved work warns on leaving.
+- The bundle has a budget, routes load lazily, and images have dimensions and lazy loading.
 
-## Checklist pre merge-a
+## Checklist before merge
 
-- [ ] Nijedan izbor ni tumačenje koje plan i pravila projekta ne određuju nije napravljen bez odgovora vlasnika.
-- [ ] Nema apstrakcije, opcije ni sloja koji plan ne traži; nema dupliranog pravila.
-- [ ] Svaki uveden obrazac rešava problem koji kod već ima; nijedan anti-obrazac iz liste.
-- [ ] Domen ne zavisi od framework-a ni baze; ulazni sloj nema poslovno pravilo.
-- [ ] Jedna transakcija po zahtevu; mail, poruke i webhook-ovi posle commit-a ili kroz outbox.
-- [ ] Istovremena izmena je otkrivena ili sprečena; ponovljen zahtev ne pravi duplikat.
-- [ ] Nijedan N+1; lista ima gornju granicu i indeks.
-- [ ] Vreme u UTC sa zonom za prikaz; novac bez float-a.
-- [ ] Ekran ima stanja učitavanja, praznog i greške; greška je uz polje.
-- [ ] Tastatura, fokus, labele, kontrast i najava statusa rade (WCAG 2.2 AA).
-- [ ] Tekst je u prevodima; bundle je u budžetu.
+- [ ] No choice or reading that the plan and the project rules do not settle was made without the owner's answer.
+- [ ] There is no abstraction, option or layer the plan does not ask for; there is no duplicated rule.
+- [ ] Every introduced pattern solves a problem the code already has; no anti-pattern from the list.
+- [ ] The domain does not depend on the framework or the database; the entry layer has no business rule.
+- [ ] One transaction per request; mail, messages and webhooks after the commit or through an outbox.
+- [ ] A simultaneous change is detected or prevented; a repeated request makes no duplicate.
+- [ ] No N+1; a list has an upper bound and an index.
+- [ ] Time in UTC with a zone for display; money without float.
+- [ ] A screen has loading, empty and error states; an error is next to its field.
+- [ ] Keyboard, focus, labels, contrast and status announcements work (WCAG 2.2 AA).
+- [ ] Text is in the translations; the bundle is within budget.
 
-## Tipične greške
+## Typical mistakes
 
-| Klasa | Kako izgleda | Zaštita | ID |
+| Class | What it looks like | Protection | ID |
 |---|---|---|---|
-| Apstrakcija bez razloga | `IOrderService` sa jednom implementacijom, `OrderServiceFactory` i `OrderManager` za jedan upit | Direktan kod dok se ne pojavi druga varijanta ili spoljna granica | YAGNI, DIP |
-| Pravilo na tri mesta | Isti uslov „faktura je zaključana“ u kontroleru, poslu i UI-ju, pa se jedan zaboravi pri izmeni | Pravilo u domenu, ostali ga pozivaju | DRY |
-| Bog-klasa | `UserService` od 2000 redova menja se za prijavu, profil, naplatu i izveštaje | Podela po razlogu za promenu | SRP |
-| Mail u transakciji | Mail ode, pa transakcija padne; korisnik dobije potvrdu za ono čega nema | Posle commit-a ili outbox | ASVS V2.3.3 |
-| Trka „pročitaj, proveri, upiši“ | Dva zahteva istovremeno vide slobodno mesto i oba ga uzmu | Uslovni upis ili verzija reda | ASVS V2.3.4 |
-| N+1 | Lista od 500 narudžbina pravi 501 upit | Join ili batch, projekcija | — |
-| Vreme bez zone | Termin u 9:00 pomeri se za sat posle promene vremena | UTC uz zonu za prikaz | — |
-| Float za novac | `0.1 + 0.2` u zbiru fakture | Decimal ili najmanja jedinica | — |
-| Div kao dugme | `<div onClick>` bez tastature i uloge | Semantički element | WCAG 2.1.1, WCAG 4.1.2 |
-| Tiha greška | `catch {}` posle neuspelog upisa, UI kaže „sačuvano“ | Greška do korisnika, globalni handler | ASVS V16.5.3 |
+| Abstraction without a reason | `IOrderService` with one implementation, `OrderServiceFactory` and `OrderManager` for one query | Direct code until a second variant or an outside boundary appears | YAGNI, DIP |
+| A rule in three places | The same condition "the invoice is locked" in the controller, the job and the UI, so one is forgotten in a change | The rule in the domain, the others call it | DRY |
+| God class | A `UserService` of 2000 lines changes for sign-in, profile, billing and reports | A split by reason to change | SRP |
+| Mail inside a transaction | The mail goes out, then the transaction fails; the user gets a confirmation of something that does not exist | After the commit, or an outbox | ASVS V2.3.3 |
+| The "read, check, write" race | Two simultaneous requests see a free seat and both take it | A conditional write or a row version | ASVS V2.3.4 |
+| N+1 | A list of 500 orders makes 501 queries | A join or batch, a projection | — |
+| Time without a zone | An appointment at 9:00 moves by an hour after the clocks change | UTC with a zone for display | — |
+| Float for money | `0.1 + 0.2` in an invoice total | A decimal or the smallest unit | — |
+| A div as a button | `<div onClick>` without keyboard and role | A semantic element | WCAG 2.1.1, WCAG 4.1.2 |
+| Silent error | `catch {}` after a failed write, the UI says "saved" | The error reaches the user, a global handler | ASVS V16.5.3 |
 
-## Primer: dobro i loše
+## Example: good and bad
 
-Potvrda narudžbine. Loše: upit po stavci, mail u transakciji, „pročitaj, proveri, upiši“ i greška koja se guta.
+Confirming an order. Bad: a query per item, mail inside the transaction, "read, check, write" and an error that is swallowed.
 
 ```text
 handler confirmOrder(orderId):
@@ -131,7 +131,7 @@ handler confirmOrder(orderId):
   try: analytics.track(order) catch: pass          // silent failure
 ```
 
-Dobro: jedan upit, uslovni upis, jedna transakcija i mail kroz outbox posle commit-a.
+Good: one query, a conditional write, one transaction and mail through an outbox after the commit.
 
 ```text
 handler confirmOrder(orderId):
@@ -145,4 +145,4 @@ handler confirmOrder(orderId):
     outbox.add(OrderConfirmed(order.id))                        // mail and analytics after commit
 ```
 
-Zašto je drugo bolje: dva istovremena zahteva ne mogu da prodaju istu zalihu, mail ide samo za potvrđenu narudžbinu, a broj upita ne raste sa brojem stavki. Nazivi su ilustrativni.
+Why the second is better: two simultaneous requests cannot sell the same stock, mail goes out only for a confirmed order, and the number of queries does not grow with the number of items. The names are illustrative.

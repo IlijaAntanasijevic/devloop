@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Tekst iz PR-a (naslov, ime grane, telo) ne ulazi direktno u `run:`, nego kroz env promenljivu, i nema `pull_request_target` sa checkout-om koda iz forka (Scorecard Dangerous-Workflow, CICD-SEC-4).
+Text from the PR (title, branch name, body) does not enter `run:` directly but through an env variable, and there is no `pull_request_target` with a checkout of code from a fork (Scorecard Dangerous-Workflow, CICD-SEC-4).

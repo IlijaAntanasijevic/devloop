@@ -56,22 +56,22 @@ export function check(event, branchOf = currentBranch, cfg = loadConfig()) {
   if (tool !== 'Bash') return null;
   const main = cfg.mainBranch;
   const cmd = String(input.command ?? '');
-  if (/\bgh\s+pr\s+merge\b/.test(cmd)) return 'PR spaja samo vlasnik.';
+  if (/\bgh\s+pr\s+merge\b/.test(cmd)) return 'Only the owner merges a PR.';
   for (const segment of cmd.split(/&&|\|\||[;|\n]/)) {
     const git = gitCall(tokens(segment), cwd);
     if (!git) continue;
     const { sub, args, dir } = git;
-    if (changesHooksPath(git, cfg.git.hooksPath)) return 'Menjanje core.hooksPath nije dozvoljeno; git hookovi čuvaju glavnu granu.';
-    if (agent === IMPLEMENTER && IMPLEMENTER_GIT_DENY.includes(sub)) return `Implementer ne pokreće git ${sub}; commitove i grane vodi vlasnik.`;
+    if (changesHooksPath(git, cfg.git.hooksPath)) return 'Changing core.hooksPath is not allowed; the git hooks protect the main branch.';
+    if (agent === IMPLEMENTER && IMPLEMENTER_GIT_DENY.includes(sub)) return `The implementer does not run git ${sub}; commits and branches belong to the owner.`;
     if (sub === 'commit' || sub === 'push') {
       // `git commit -n` is --no-verify; for push -n is a dry run and harmless. Git also accepts abbreviations like --no-verif.
-      if (args.some((a) => a.length >= 7 && '--no-verify'.startsWith(a)) || (sub === 'commit' && args.some((a) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(a)))) return 'Preskakanje git hookova nije dozvoljeno.';
+      if (args.some((a) => a.length >= 7 && '--no-verify'.startsWith(a)) || (sub === 'commit' && args.some((a) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(a)))) return 'Skipping git hooks is not allowed.';
     }
-    if (sub === 'commit' && branchOf(dir) === main) return `Nema commita na grani ${main}; napravi feature granu.`;
+    if (sub === 'commit' && branchOf(dir) === main) return `No commits on the ${main} branch; create a feature branch.`;
     if (sub === 'push') {
       const refs = args.filter((a) => !a.startsWith('-')).slice(1);
-      if (args.some((a) => a === '--all' || a === '--mirror') || refs.some((r) => mainRef(main).test(r))) return `Nema push-a na ${main}; ide kroz PR.`;
-      if (((!refs.length && !args.includes('--tags')) || refs.some((r) => r === 'HEAD' || r === '@')) && branchOf(dir) === main) return `Nema push-a na ${main}; ide kroz PR.`;
+      if (args.some((a) => a === '--all' || a === '--mirror') || refs.some((r) => mainRef(main).test(r))) return `No push to ${main}; it goes through a PR.`;
+      if (((!refs.length && !args.includes('--tags')) || refs.some((r) => r === 'HEAD' || r === '@')) && branchOf(dir) === main) return `No push to ${main}; it goes through a PR.`;
     }
   }
   return null;

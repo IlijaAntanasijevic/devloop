@@ -1,0 +1,42 @@
+import { parseArgs } from 'node:util';
+
+// Levels the claude CLI accepts for --effort.
+export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type Effort = (typeof EFFORT_LEVELS)[number];
+
+export const USAGE = `Usage: devloop debate [options] <plan.md>
+
+Options:
+  --effort <level>           Effort for every agent in this run (${EFFORT_LEVELS.join(', ')}).
+                             Without it: debate.effort from .claude/devloop.json.
+  --security-effort <level>  Effort for reviewer-security and /security-review;
+                             wins over --effort.
+  -h, --help                 This help.`;
+
+export type Cli = { help: true } | { help: false; plan: string; effort?: Effort; securityEffort?: Effort };
+
+// Throws Error with a readable message on bad input; the caller prints it with USAGE.
+export function parseCli(argv: string[]): Cli {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: { effort: { type: 'string' }, 'security-effort': { type: 'string' }, help: { type: 'boolean', short: 'h' } },
+    });
+  } catch {
+    throw new Error('Unknown option, or an option without a value.');
+  }
+  const { values, positionals } = parsed;
+  if (values.help) return { help: true };
+  if (positionals.length !== 1) throw new Error('Exactly one path to a plan is needed.');
+  for (const level of [values.effort, values['security-effort']]) {
+    if (level !== undefined && !(EFFORT_LEVELS as readonly string[]).includes(level)) throw new Error(`Unknown effort "${level}".`);
+  }
+  return {
+    help: false,
+    plan: positionals[0],
+    effort: values.effort as Effort | undefined,
+    securityEffort: values['security-effort'] as Effort | undefined,
+  };
+}

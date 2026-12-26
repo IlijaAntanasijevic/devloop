@@ -32,31 +32,31 @@ describe('validate', () => {
   });
 
   it('rejects an unknown key at any depth, with its path', () => {
-    expect(() => validate({ mainbranch: 'main' })).toThrow('mainbranch: nepoznat ključ');
+    expect(() => validate({ mainbranch: 'main' })).toThrow('mainbranch: unknown key');
     expect(() => validate({ debate: { maxRound: 5 } })).toThrow('debate.maxRound');
     expect(() => validate({ skills: { base: { reviewer: [] } } })).toThrow('skills.base.reviewer');
-    expect(() => validate({ toString: 'x' })).toThrow('nepoznat');
+    expect(() => validate({ toString: 'x' })).toThrow('unknown key');
   });
 
   it('rejects a wrong type', () => {
-    expect(() => validate({ debate: { maxRounds: '5' } })).toThrow('debate.maxRounds: očekivan broj');
-    expect(() => validate({ verify: ['npm test'] })).toThrow('verify: očekivan tekst');
-    expect(() => validate({ docs: { rules: 'docs/rules.md' } })).toThrow('docs.rules: očekivan niz');
+    expect(() => validate({ debate: { maxRounds: '5' } })).toThrow('debate.maxRounds: expected a number');
+    expect(() => validate({ verify: ['npm test'] })).toThrow('verify: expected a string');
+    expect(() => validate({ docs: { rules: 'docs/rules.md' } })).toThrow('docs.rules: expected an array');
     expect(() => validate({ docs: { rules: [1] } })).toThrow('docs.rules');
-    expect(() => validate({ docs: 'docs/' })).toThrow('docs: očekivan objekat');
-    expect(() => validate([])).toThrow('konfig: očekivan objekat');
+    expect(() => validate({ docs: 'docs/' })).toThrow('docs: expected an object');
+    expect(() => validate([])).toThrow('config: expected an object');
   });
 
   it('checks byPath entries and compiles their patterns', () => {
-    expect(() => validate({ skills: { byPath: {} } })).toThrow('skills.byPath: očekivan niz');
+    expect(() => validate({ skills: { byPath: {} } })).toThrow('skills.byPath: expected an array');
     expect(() => validate({ skills: { byPath: [{ pattern: '^a/' }] } })).toThrow('skills.byPath[0]');
     expect(() => validate({ skills: { byPath: [{ pattern: '^a/', skills: [] }] } })).toThrow('skills.byPath[0]');
     expect(() => validate({ skills: { byPath: [{ pattern: '^a/', skills: ['x'], extra: 1 }] } })).toThrow('skills.byPath[0]');
-    expect(() => validate({ skills: { byPath: [{ pattern: '^a/', skills: ['x'] }, { pattern: '(', skills: ['y'] }] } })).toThrow('skills.byPath[1].pattern: regex');
+    expect(() => validate({ skills: { byPath: [{ pattern: '^a/', skills: ['x'] }, { pattern: '(', skills: ['y'] }] } })).toThrow('skills.byPath[1].pattern: the regex');
   });
 
   it('compiles git.branch', () => {
-    expect(() => validate({ git: { branch: '^(feat/' } })).toThrow('git.branch: regex');
+    expect(() => validate({ git: { branch: '^(feat/' } })).toThrow('git.branch: the regex');
   });
 });
 
@@ -78,10 +78,10 @@ describe('mergeConfig', () => {
   it('a bad patch or a broken file writes nothing', () => {
     const dir = tempDir();
     write(dir, CONFIG_FILE, '{"verify": "npm test"}');
-    expect(() => mergeConfig(dir, { verfy: 'x' })).toThrow('nepoznat');
+    expect(() => mergeConfig(dir, { verfy: 'x' })).toThrow('unknown key');
     expect(read(dir, CONFIG_FILE)).toBe('{"verify": "npm test"}');
     write(dir, CONFIG_FILE, '{ broken');
-    expect(() => mergeConfig(dir, { verify: 'x' })).toThrow('nije ispravan JSON');
+    expect(() => mergeConfig(dir, { verify: 'x' })).toThrow('is not valid JSON');
     expect(read(dir, CONFIG_FILE)).toBe('{ broken');
   });
 });
@@ -101,19 +101,19 @@ describe('status and copy', () => {
 
   it('keeps a differing file unless it is listed in replace', () => {
     const dir = tempDir();
-    write(dir, 'tools/checks/ids.mjs', 'own');
+    write(dir, 'tools/checks/commits.mjs', 'own');
     write(dir, '.githooks/pre-push', 'own');
-    expect(status(plugin, dir).filter((f) => f.state === 'differs').map((f) => f.path)).toEqual(['tools/checks/ids.mjs', '.githooks/pre-push']);
+    expect(status(plugin, dir).filter((f) => f.state === 'differs').map((f) => f.path)).toEqual(['tools/checks/commits.mjs', '.githooks/pre-push']);
     const { written, kept } = copy(plugin, dir, { replace: ['.githooks/pre-push'] });
-    expect(kept).toEqual(['tools/checks/ids.mjs']);
+    expect(kept).toEqual(['tools/checks/commits.mjs']);
     expect(written).toContain('.githooks/pre-push');
-    expect(read(dir, 'tools/checks/ids.mjs')).toBe('own');
+    expect(read(dir, 'tools/checks/commits.mjs')).toBe('own');
     expect(read(dir, '.githooks/pre-push')).toBe(read(plugin, 'githooks/pre-push'));
   });
 
   it('replace accepts only files that differ', () => {
     const dir = tempDir();
-    expect(() => copy(plugin, dir, { replace: ['tools/checks/ids.mjs'] })).toThrow('--replace');
+    expect(() => copy(plugin, dir, { replace: ['tools/checks/commits.mjs'] })).toThrow('--replace');
     expect(() => copy(plugin, dir, { replace: ['nope.txt'] })).toThrow('nope.txt');
   });
 

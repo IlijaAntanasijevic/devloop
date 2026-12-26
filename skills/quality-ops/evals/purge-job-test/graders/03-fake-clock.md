@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Vreme dolazi iz lažnog sata ili ubačenog „sada“, ne iz `datetime.now()` ni `sleep`-a.
+Time comes from a fake clock or an injected "now", not from `datetime.now()` or a `sleep`.

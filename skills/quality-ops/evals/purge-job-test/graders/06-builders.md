@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Test podaci se prave kroz fabriku ili builder, ne ponovljenim sirovim INSERT-ima.
+Test data is made through a factory or builder, not with repeated raw INSERTs.

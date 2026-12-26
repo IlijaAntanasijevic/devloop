@@ -35,6 +35,8 @@ export const implementerSchema = obj({
   questions,
 });
 
+export const commitSchema = obj({ message: str, questions });
+
 export const judgeSchema = obj({
   decisions: {
     type: 'array',

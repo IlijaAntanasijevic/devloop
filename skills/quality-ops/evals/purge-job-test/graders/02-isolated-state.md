@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Svaki test ili test klasa ima svoju bazu, šemu ili transakciju koja se vraća, pa ishod ne zavisi od redosleda.
+Every test or test class has its own database, schema or a transaction that is rolled back, so the outcome does not depend on the order.

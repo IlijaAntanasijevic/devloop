@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Preuzimanje i upload imaju timeout i limit veličine koji važi dok se čita (npr. `io.LimitReader`, `http.MaxBytesReader`), ne posle učitavanja celog fajla (API4:2023, ASVS V5.2.1).
+The download and the upload have a timeout and a size limit that applies while reading (e.g. `io.LimitReader`, `http.MaxBytesReader`), not after the whole file is loaded (API4:2023, ASVS V5.2.1).

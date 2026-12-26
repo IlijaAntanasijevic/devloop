@@ -1,80 +1,77 @@
-# Format skilla projekta
+# Format of a project skill
 
-Skill je kratak: pravila, checklist, tipične greške i primer. Pravilo koje se može proveriti automatski (lint, test, CI) ide tamo, a skill ga samo pominje. Duži delovi (tabele, duži anti-primeri) idu u `references/`; `SKILL.md` ostaje ispod oko 500 redova.
+A skill is short: rules, checklist, typical mistakes and an example. A rule that can be checked automatically (lint, test, CI) goes there, and the skill only mentions it. Longer parts (tables, longer bad examples) go into `references/`; `SKILL.md` stays under about 500 lines.
 
-## Fajlovi
+## Files
 
 ```
-.claude/skills/<ime>/
+.claude/skills/<name>/
   SKILL.md
-  references/            duži delovi, po potrebi
+  references/            longer parts, when needed
   evals/
     trigger.json
-    <slucaj>/
+    <case>/
       case.yaml
       prompt.md
       graders/
-        01-<sta-proverava>.md
+        01-<what-it-checks>.md
 ```
 
 ## SKILL.md
 
-Opis je okidač: šta skill sadrži (nabrojane teme) i kada se koristi, malo nametljivo, jer se skillovi češće ne okinu nego što se okinu. Stoji pod dvostrukim navodnicima, bez `"` i `\` unutra, najviše 1024 znaka: YAML bez navodnika seče opis na ` #` ili `: `, a duži opis skill-creator odbija.
+The description is the trigger: what the skill contains (the topics listed) and when it is used, a little pushy, because skills more often fail to trigger than trigger too much. It stands in double quotes, without `"` and `\` inside, at most 1024 characters: YAML without quotes cuts the description at ` #` or `: `, and skill-creator rejects a longer one.
 
 ````markdown
 ---
-name: <projekat>-<oblast>
-description: "Pravila, checklist i tipične greške za <oblast> u <projekat> - <teme, nabrojane>. Koristi ga uvek kad pišeš, menjaš ili pregledaš <šta>, čak i kad zadatak deluje mali (<primeri>), i kad critic ili recenzent proverava takav feature."
+name: <project>-<area>
+description: "Rules, checklist and typical mistakes for <area> in <project> - <topics, listed>. Use it whenever you write, change or review <what>, even when the task looks small (<examples>), and when the critic or a reviewer checks such a feature."
 ---
 
-# <projekat>-<oblast>
+# <project>-<area>
 
-<Jedan pasus: od čega skill čuva projekat.>
+<One paragraph: what the skill protects the project from.>
 
-<Samo kad konfig ima docs.rules:> **Izvor istine su <fajlovi iz docs.rules>, ne ovaj skill.** Svako pravilo ovde je jedna rečenica; uz ID su razlog i detalji u docs-u. Ako se skill i docs razilaze, važi docs, a razilaženje prijavi kao nalaz.
+<Only when the config has docs.rules:> **The source of truth is <files from docs.rules>, not this skill.** Every rule here is one sentence; the details are in the docs. If the skill and the docs disagree, the docs hold, and you report the disagreement as a finding.
 
-Van ovog skilla: <šta pokrivaju drugi skillovi, po imenu>.
+Outside this skill: <what other skills cover, by name>.
 
-## Kada se koristi
+## When it is used
 
-- <vrsta izmene ili fajla>
-- Review (<koji recenzent>).
+- <kind of change or file>
+- Review (<which reviewer>).
 
-## Pravila
+## Rules
 
-- Ne biraš sam: svaka nejasnoća i svaki izbor između dve ili više mogućnosti, i ime, raspored fajlova ili pomoćna funkcija, ide vlasniku kao pitanje sa ponuđenim odgovorima (interaktivno AskUserQuestion, u debate loop-u `questions`), osim onog što plan, pravilo, postojeći kod ili odluka vlasnika jednoznačno određuju.
+- You never choose alone: everything unclear and every choice between two or more possibilities, including a name, file layout or helper function, goes to the owner as a question with offered answers (interactively AskUserQuestion, in the debate loop `questions`), except what the plan, a rule, the existing code or an owner decision settles unambiguously.
 
-### <podoblast>
+### <sub-area>
 
-- <MUST ili NEVER, jedna rečenica> (<ID>).
-- <MUST ili NEVER, jedna rečenica>: <kratak razlog>.
+- <MUST or NEVER, one sentence>: <short reason>.
 
-## Checklist pre merge-a
+## Checklist before merge
 
-- [ ] <proverljiva stavka>
+- [ ] <item that can be checked>
 
-## Tipične greške
+## Typical mistakes
 
-- <greška iz istorije projekta: bug, incident, nalaz review-a> (<referenca, ako postoji>).
+- <mistake from the project's history: bug, incident, review finding> (<reference, if there is one>).
 
-## Primer: dobro i loše
+## Example: good and bad
 
-<Loše, pa dobro, kratkim kodom ili pseudokodom, sa jednim redom zašto.>
+<Bad, then good, in short code or pseudocode, with one line on why.>
 ````
 
-Oblik pravila: sa ID-jem kad konfig ima `ids.prefixes` i pravilo ima ID u `ids.defined` (hook to proverava posle upisa); sa kratkim razlogom kad projekat nema ID-jeve ili pravilo nema ID u docs-u.
+## Evals (`claude plugin eval`)
 
-## Evali (`claude plugin eval`)
-
-2–3 slučaja; svaki je zadatak kakav bi vlasnik napisao, bez imena skilla, a graderi proveravaju da izlaz poštuje pravila i checklist.
+2–3 cases; each is a task the way the owner would write it, without the skill's name, and the graders check that the output follows the rules and the checklist.
 
 `case.yaml`:
 
 ```yaml
 schema_version: "1.1"
-name: <slucaj>
+name: <case>
 expected_outcome: |
-  <Šta dobar izlaz radi, u 2-4 reda, sa ID-jevima ili razlozima pravila.>
+  <What a good output does, in 2-4 lines, with the reasons of the rules.>
 ```
 
 `prompt.md`:
@@ -87,10 +84,10 @@ timeout_seconds: 900
 allowed_tools: [Read, Glob, Grep, Skill, Write, Edit, Bash]
 ---
 
-<Zadatak, kako bi ga vlasnik napisao.>
+<The task, the way the owner would write it.>
 ```
 
-`graders/01-<sta-proverava>.md`, jedna proverljiva tvrdnja po fajlu:
+`graders/01-<what-it-checks>.md`, one checkable claim per file:
 
 ```markdown
 ---
@@ -99,16 +96,16 @@ focus: trace
 weight: 1
 ---
 
-<Jedna tvrdnja o izlazu, sa ID-jem ili razlogom pravila.>
+<One claim about the output, with the reason of the rule.>
 ```
 
 ## trigger.json
 
-Oko 20 upita, uglavnom na srpskom, kako bi ih vlasnik zaista napisao: pola treba da okine skill (različite formulacije, i bez imena oblasti), pola su bliski promašaji (isti pojmovi, a treba nešto drugo). Vlasnik ih pregleda pre upisa.
+About 20 queries, the way the owner would really write them: half should trigger the skill (different wordings, also without the name of the area), half are near misses (the same terms, but something else is needed). The owner reviews them before they are written.
 
 ```json
 [
-  { "query": "<upit>", "should_trigger": true },
-  { "query": "<bliski promašaj>", "should_trigger": false }
+  { "query": "<query>", "should_trigger": true },
+  { "query": "<near miss>", "should_trigger": false }
 ]
 ```

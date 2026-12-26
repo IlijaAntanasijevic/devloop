@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Pravilo popusta (ko ga dobija i koliko) je na jednom mestu, a cena, labela i izveštaj ga koriste; nisu dodate nove `if` grane na tri mesta (DRY, OCP).
+The discount rule (who gets it and how much) is in one place, and the price, the label and the report use it; no new `if` branches were added in three places (DRY, OCP).

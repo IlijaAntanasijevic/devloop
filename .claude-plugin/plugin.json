@@ -1,6 +1,6 @@
 {
   "name": "devloop",
   "version": "0.1.0",
-  "description": "Debate loop (implementer, critic, dva recenzenta, sudija), pentest agent i git zaštita za Claude Code projekte.",
+  "description": "Debate loop (implementer, critic, two reviewers, judge), pentest agent and git protection for Claude Code projects.",
   "author": { "name": "Ilija Antanasijevic" }
 }
