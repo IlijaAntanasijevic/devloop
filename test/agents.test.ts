@@ -26,7 +26,7 @@ const tools = (fm: Record<string, string>) => (fm.tools ?? '').split(',').map((t
 describe('agent definitions', () => {
   it('has the five agents of the loop plus pentest', () => {
     const names = agents.map((a) => a.fm.name).sort();
-    const expected = [...Object.keys(DEFAULTS.debate.effort).filter((k) => k !== 'command'), 'pentest'].sort();
+    const expected = [...Object.keys(DEFAULTS.debate.profiles.max).filter((k) => k !== 'command'), 'pentest'].sort();
     expect(names).toEqual(expected);
     expect(names).toHaveLength(6);
   });

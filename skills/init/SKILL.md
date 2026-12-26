@@ -31,10 +31,11 @@ node "${CLAUDE_PLUGIN_ROOT}/bin/devloop.mjs" <command>
    - `.github/`, `git remote -v`, `git config --get core.hooksPath` (without `--get`, git-guard sees the command as a change and blocks it).
 3. **Project values.**
    - `mainBranch`.
-   - `verify`: the commands that already exist and, as one of the offers, a new `tools/verify.sh` (step 8); then `verify` is `bash tools/verify.sh`.
+   - `verify`: the commands that already exist and, as one of the offers, a new `tools/verify.sh` (step 8); then `verify` is `bash tools/verify.sh`. The debate runs it once after every round.
+   - `check`: a quick command the implementer runs while it works (types, lint, unit tests; no slow integration tests). Offer what the project has; if there is no quick part, it stays empty and `verify` is used.
    - `docs.rules`, `docs.protections`, `docs.adr`, `docs.locked`. Without docs they stay empty and the agents rely on `CLAUDE.md`.
    - `skills.byPath`: for every project skill, offer a path regex based on its description and the folder layout. A project skill is written by its bare name, a plugin skill as `devloop:<name>`. Without project skills it stays empty; `/devloop:new-skill` adds new ones.
-4. **Process values.** One question: does the owner change any default value (rounds, budget, model, effort, files left out of the diff, commit types, branch name form, `git.hooksPath`, pentest hosts and report folder, migration label; the table is in `${CLAUDE_PLUGIN_ROOT}/README.md`). Only if they say yes, ask which ones (multiSelect), then each value separately.
+4. **Process values.** One question: does the owner change any default value (rounds, budget, profile, model and effort per agent, keep-awake, files left out of the diff, commit types, branch name form, `git.hooksPath`, pentest hosts and report folder, migration label; the table is in `${CLAUDE_PLUGIN_ROOT}/README.md`). Only if they say yes, ask which ones (multiSelect), then each value separately.
 5. **Writing the config.** Show the whole JSON you are about to write, only the values the owner set, and ask for confirmation. Then:
 
    ```bash

@@ -1,6 +1,6 @@
 // Fake Deps for loop tests: scripted agents, verify and owner answers; records everything in order.
 import { AgentError } from '../debate/types.ts';
-import type { AgentCall, AgentReply, Deps, Decision, Finding, ImplementerOutput, Judgement, Question, Review, State } from '../debate/types.ts';
+import type { AgentCall, AgentReply, Deps, Decision, Finding, ImplementerOutput, Judgement, Limits, Question, Review, State } from '../debate/types.ts';
 
 export const finding = (id: string, blocking = true): Finding => ({
   id, blocking, rules: ['API1:2023'], file: 'backend/A.cs', line: 1, description: `desc ${id}`, suggestion: 's',
@@ -20,22 +20,25 @@ export const decision = (id: string, verdict: 'upheld' | 'dismissed', blocking: 
 export const judgement = (...decisions: Decision[]): Judgement => ({ decisions, summary: 'sum', questions: [] });
 
 export const ok = (output: unknown, cost = 0, text = ''): AgentReply => ({ output, text, costUsd: cost });
-export function agentError(message: string, opts: { started?: boolean; cost?: number } = {}): AgentError {
+export function agentError(message: string, opts: { started?: boolean; cost?: number; limit?: boolean } = {}): AgentError {
   const e = new AgentError(message);
   e.sessionStarted = opts.started ?? false;
   e.costUsd = opts.cost ?? 0;
+  e.limit = opts.limit ?? false;
   return e;
 }
 
 type Script = (AgentReply | Error)[] | ((i: number, req: AgentCall) => AgentReply | Error);
 export type Opts = {
-  // Keyed by agent name; the bundled commands by their prompt ('/code-review', '/security-review').
+  // Keyed by agent name; the bundled commands by their name ('/code-review', '/security-review').
   agents?: Record<string, Script>;
   verify?: boolean[]; // the last value repeats
   asks?: string[];
   // Owner answers to agent questions in order; null stops the debate.
   replies?: (string | null)[];
   changed?: string[];
+  // The usage limits as the CLI last reported them, asked for before every call.
+  limits?: () => Limits;
 };
 export type Rec = AgentCall & { key: string; asks: number };
 
@@ -56,6 +59,7 @@ export function makeDeps(opts: Opts = {}) {
   const questions: { question: string; choices: Record<string, string> }[] = [];
   const agentQuestions: { agent: string; question: string; n: number; total: number }[] = [];
   const logs: string[] = [];
+  const waits: { at: number; why: string }[] = [];
   const replies = [...(opts.replies ?? [])];
   const saves: State[] = [];
   const skillCalls: string[][] = [];
@@ -66,7 +70,7 @@ export function makeDeps(opts: Opts = {}) {
 
   const deps: Deps = {
     async callAgent(req) {
-      const key = req.agent === 'command' ? req.prompt : req.agent;
+      const key = req.name;
       calls.push({ ...req, key, asks: questions.length });
       events.push(`call:${key}`);
       const script = opts.agents?.[key] ?? DEFAULTS[key];
@@ -98,11 +102,16 @@ export function makeDeps(opts: Opts = {}) {
       if (a === undefined) throw new Error(`unscripted answer: ${q.question}`);
       return a;
     },
+    limits: () => opts.limits?.() ?? {},
+    async waitUntil(at, why) {
+      events.push('wait');
+      waits.push({ at, why });
+    },
     newId: () => `id-${++ids}`,
     async save(s) { saves.push(structuredClone(s)); },
     log(line) { logs.push(line); },
   };
-  return { deps, events, calls, questions, agentQuestions, logs, saves, skillCalls };
+  return { deps, events, calls, questions, agentQuestions, logs, waits, saves, skillCalls };
 }
 
 export const agentsOf = (calls: Rec[]) => calls.map((c) => c.agent);

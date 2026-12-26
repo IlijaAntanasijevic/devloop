@@ -26,4 +26,6 @@ Not sure whether a finding stands, or a rule allows two readings? You never choo
 
 ## Output
 
+Write briefly: no introduction, no repeating the task or the code, one sentence where one is enough. Never leave out a path, a rule, an input or a consequence to be shorter.
+
 JSON by the schema the script gives you: `decisions` (`id`, `verdict` `upheld` or `dismissed`, `blocking`, `duplicateOf` or empty, `reason`), `summary` (1–2 sentences) and `questions` (questions for the owner; empty when there are none).

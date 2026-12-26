@@ -11,6 +11,11 @@ describe('debate command line', () => {
     expect(parseCli(['p.md', '--effort=max'])).toEqual({ help: false, plan: 'p.md', effort: 'max' });
   });
 
+  it('--profile takes a name; the config decides whether it exists', () => {
+    expect(parseCli(['--profile', 'balanced', 'p.md'])).toEqual({ help: false, plan: 'p.md', profile: 'balanced' });
+    expect(USAGE).toContain('--profile');
+  });
+
   it('--security-effort alone or with --effort', () => {
     expect(parseCli(['--effort', 'medium', '--security-effort', 'xhigh', 'p.md'])).toEqual({ help: false, plan: 'p.md', effort: 'medium', securityEffort: 'xhigh' });
     expect(parseCli(['p.md', '--security-effort=max'])).toEqual({ help: false, plan: 'p.md', securityEffort: 'max' });

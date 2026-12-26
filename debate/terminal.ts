@@ -1,9 +1,12 @@
 import { createInterface } from 'node:readline/promises';
 import type { Readable, Writable } from 'node:stream';
+import { clock } from './limits.ts';
 import type { Deps } from './types.ts';
 
+const left = (ms: number) => `${Math.floor(ms / 3_600_000)}h ${Math.floor((ms % 3_600_000) / 60_000)}m ${Math.floor((ms % 60_000) / 1000)}s`;
+
 // The owner's terminal: the script's menus, agents' questions and the status line.
-export function terminal(input: Readable, output: Writable): Pick<Deps, 'ask' | 'answer' | 'log'> & { close(): void } {
+export function terminal(input: Readable, output: Writable & { isTTY?: boolean }): Pick<Deps, 'ask' | 'answer' | 'log' | 'waitUntil'> & { activity(line: string): void; close(): void } {
   const rl = createInterface({ input, output });
   // Status of the step now running; readline emits 'line' only while no question waits for an answer.
   let status = '';
@@ -47,6 +50,23 @@ export function terminal(input: Readable, output: Writable): Pick<Deps, 'ask' | 
     log(line) {
       status = line;
       output.write(line + '\n');
+    },
+    // What an agent is doing now; the status stays on the step.
+    activity(line) {
+      output.write(`  ${line}\n`);
+    },
+    // Checks the clock instead of one long timer, because timers stop while the computer sleeps.
+    async waitUntil(at, why) {
+      const step = status;
+      status = `${why}. Waiting until ${clock(at)}, then the same step continues`;
+      output.write(`${status}. Ctrl+C is safe: the next start resumes here.\n`);
+      for (let rest = at - Date.now(); rest > 0; rest = at - Date.now()) {
+        if (output.isTTY) output.write(`\r\x1b[K${left(rest)} left`);
+        await new Promise((r) => setTimeout(r, Math.min(rest, 1000)));
+      }
+      if (output.isTTY) output.write('\r\x1b[K');
+      status = step;
+      output.write('The wait is over, continuing.\n');
     },
     close: () => rl.close(),
   };

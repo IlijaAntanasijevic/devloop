@@ -2,18 +2,27 @@ import * as P from './prompts.ts';
 import { commitSchema, implementerSchema, judgeSchema, questionsSchema, reviewSchema } from './schemas.ts';
 import { checkSubject } from '../checks/commits.mjs';
 import { DEFAULTS } from '../checks/config.mjs';
+import { dateTime, limitsText } from './limits.ts';
 import { skillNames } from './skills.ts';
 import type { SkillsConfig } from './skills.ts';
-import { AgentError, PHASE, Stop } from './types.ts';
+import { AgentError, PHASE, Pause, Stop } from './types.ts';
 import type {
-  AgentName, Answer, CommitOutput, Deps, Finding, ImplementerOutput, Judgement, Phase, Question, Review, RoundLog, State,
+  AgentName, Answer, CommitOutput, Deps, Finding, ImplementerOutput, Judgement, Limits, Phase, Profile, Question, Review, RoundLog, RunStats, State, Tokens,
 } from './types.ts';
 
-type Start = { project?: string; maxRounds?: number; budgetStepUsd?: number };
+type Start = { project?: string; maxRounds?: number; budgetStepUsd?: number; profile?: string; agents?: Profile };
+
+// No new agent call above this share of a usage limit.
+const LIMIT_PERCENT = 90;
+// The limit is not always open again in the second the CLI names.
+const RESET_MARGIN_MS = 30_000;
+const RETRY_MS = 15 * 60_000;
+// A cheaper implementer with blocking findings after this many critic rounds is stuck.
+const SWITCH_AFTER_ROUND = 2;
 
 export function newState(plan: string, branch: string, o: Start = {}): State {
-  const { maxRounds = DEFAULTS.debate.maxRounds, budgetStepUsd = DEFAULTS.debate.budgetStepUsd, project = '' } = o;
-  return { plan, project, maxRounds, budgetStepUsd, branch, phase: 'implementation', round: 1, sessions: {}, rounds: [], owner: [], answers: [], nextBudgetAskUsd: budgetStepUsd };
+  const { maxRounds = DEFAULTS.debate.maxRounds, budgetStepUsd = DEFAULTS.debate.budgetStepUsd, project = '', profile = 'max', agents = DEFAULTS.debate.profiles.max } = o;
+  return { plan, project, maxRounds, budgetStepUsd, profile, agents: structuredClone(agents), branch, phase: 'implementation', round: 1, sessions: {}, rounds: [], calls: [], owner: [], answers: [], nextBudgetAskUsd: budgetStepUsd };
 }
 
 export const totalCost = (s: State) => Object.values(s.sessions).reduce((sum, x) => sum + x.costUsd, 0);
@@ -42,17 +51,17 @@ export function progress(s: State): { done: number; remaining: number; percent: 
 }
 
 // One line per step, and the answer to the owner's Enter while no question waits.
-export function statusLine(s: State, key: string): string {
+export function statusLine(s: State, key: string, limits: Limits = {}): string {
   const { done, remaining, percent } = progress(s);
   const round = s.phase === 'tools' ? `round ${s.round}` : s.round <= s.maxRounds ? `round ${s.round} of at most ${s.maxRounds}` : `round ${s.round}, extra`;
-  return `[${percent}%] ${PHASE[s.phase]}, ${round}: ${key} · step ${done + 1}, at least ${remaining - 1} left · $${totalCost(s).toFixed(2)}`;
+  return `[${percent}%] ${PHASE[s.phase]}, ${round}: ${key} · step ${done + 1}, at least ${remaining - 1} left · ${[`$${totalCost(s).toFixed(2)}`, limitsText(limits)].filter(Boolean).join(' · ')}`;
 }
 
-type Ctx = { state: State; planPaths: string[]; deps: Deps; skills: SkillsConfig; budgetLock: Promise<void> };
+type Ctx = { state: State; planPaths: string[]; deps: Deps; skills: SkillsConfig; gateLock: Promise<void>; weeklyAsked?: boolean };
 
 // Runs from wherever the saved state stopped; every finished step is saved, so a crash repeats at most one step.
 export async function runDebate(state: State, planPaths: string[], deps: Deps, skills: SkillsConfig = DEFAULTS.skills): Promise<State> {
-  const c: Ctx = { state, planPaths, deps, skills, budgetLock: Promise.resolve() };
+  const c: Ctx = { state, planPaths, deps, skills, gateLock: Promise.resolve() };
   try {
     if (state.phase === 'implementation') await implementation(c);
     if (state.phase === 'review') await review(c);
@@ -79,7 +88,7 @@ const planWithProject = (s: State) => P.join(P.projectBlock(s.project), P.planBl
 
 async function step<T>(c: Ctx, log: RoundLog, key: keyof RoundLog, run: () => Promise<T>): Promise<T> {
   if (log[key] === undefined) {
-    c.deps.log(statusLine(c.state, key));
+    c.deps.log(statusLine(c.state, key, c.deps.limits()));
     (log as Record<string, unknown>)[key] = await run();
     log.costAfterUsd = totalCost(c.state);
     await c.deps.save(c.state);
@@ -87,13 +96,42 @@ async function step<T>(c: Ctx, log: RoundLog, key: keyof RoundLog, run: () => Pr
   return log[key] as T;
 }
 
+// Every round is a new session, so its context stays small; only questions and retries go back into the same one.
+const sessionKey = (s: State, agent: AgentName) => `${agent}-${s.phase}-${s.round}`;
+
 // Skills not yet sent in this session; implementer and critic add them by path as the diff grows.
-async function newSkills(c: Ctx, agent: AgentName, key: string): Promise<string> {
-  const paths = [...c.planPaths, ...(await c.deps.changedPaths())];
-  const s = session(c, key);
+async function newSkills(c: Ctx, agent: AgentName, changed?: string[]): Promise<string> {
+  const paths = [...c.planPaths, ...(changed ?? (await c.deps.changedPaths()))];
+  const s = session(c, sessionKey(c.state, agent));
   const names = skillNames(c.skills, agent, paths).filter((n) => !s.skills.includes(n));
   s.skills.push(...names);
-  return names.length ? c.deps.skillText(names) : '';
+  return P.skillsBlock(names.length ? await c.deps.skillText(names) : '');
+}
+
+// What a new implementer session needs from the earlier ones, next to its task. Owner answers are added in call().
+async function handoff(c: Ctx): Promise<string> {
+  const { state } = c;
+  const changed = await c.deps.changedPaths();
+  const last = state.rounds.findLast((r) => r.verify)?.verify;
+  const earlier = state.rounds.flatMap(({ phase, round, implementer: i }) =>
+    i ? [{ phase, round, summary: i.summary, responses: i.responses.filter((r) => !dismissed(state, r.id)) }] : []);
+  return P.join(planWithProject(state), await newSkills(c, 'implementer', changed), P.historyBlock(earlier), P.filesBlock(changed), last && !last.ok ? P.verifyBlock(last) : '');
+}
+
+// The findings of a critic or reviewer from the previous round that are still open, and all its closed ones, so a new session neither repeats them nor reuses their ids.
+function ownFindings(c: Ctx, key: 'critic' | 'security' | 'arch'): string {
+  const { state } = c;
+  const earlier = state.rounds.filter((r) => r.phase === state.phase && r.round < state.round);
+  const open = (earlier.at(-1)?.[key]?.findings ?? []).filter((f) => !dismissed(state, f.id));
+  const closed = new Map<string, P.Closed>();
+  for (const r of earlier) {
+    for (const f of r[key]?.findings ?? []) {
+      if (open.some((o) => o.id === f.id)) continue;
+      const verdict = r.judge?.decisions.find((d) => d.id === f.id && d.verdict === 'dismissed');
+      closed.set(f.id, { id: f.id, description: f.description, closed: dismissed(state, f.id) ? 'dismissed by the owner' : verdict ? `dismissed by the judge: ${verdict.reason}` : 'fixed or withdrawn' });
+    }
+  }
+  return P.join(P.findingsBlock('Your findings from the previous round', open), P.closedBlock([...closed.values()]));
 }
 
 function session(c: Ctx, key: string) {
@@ -102,26 +140,48 @@ function session(c: Ctx, key: string) {
 
 async function call<T>(c: Ctx, agent: AgentName | 'command', key: string, prompt: string, schema?: object): Promise<{ output: T; text: string }> {
   const s = session(c, key);
+  const { phase, round } = c.state;
+  const name = agent === 'command' ? prompt : agent;
+  const { model, effort } = c.state.agents[agent];
+  const book = (costUsd: number, run?: RunStats) => {
+    if (run) {
+      const before = s.tokens;
+      const own = (k: keyof Tokens) => Math.max(0, run.tokens[k] - (before?.[k] ?? 0));
+      const tokens = { input: own('input'), cacheRead: own('cacheRead'), cacheWrite: own('cacheWrite'), output: own('output') };
+      c.state.calls.push({ name, phase, round, model, ...run, tokens, costUsd: Math.max(0, costUsd - s.costUsd) });
+      // A run that failed before its first event reports nothing.
+      if (run.tokens.output) s.tokens = run.tokens;
+    }
+    s.costUsd = Math.max(s.costUsd, costUsd);
+  };
   // Owner answers this session has not seen yet go to every agent; a slash command takes no extra text.
   const seen = c.state.answers.length;
   if (agent !== 'command') prompt = P.join(prompt, P.ownerBlock(c.state.answers.slice(s.answers ?? 0)));
   for (;;) {
     // Asked before the call, so a stop never throws away an answer already paid for.
     // Serialized: the two parallel reviewers must not ask twice (or call after a stop).
-    const turn = c.budgetLock.then(() => budget(c));
-    c.budgetLock = turn.catch(() => undefined);
+    const turn = c.gateLock.then(() => limitGate(c)).then(() => budget(c));
+    c.gateLock = turn.catch(() => undefined);
     await turn;
     try {
-      const reply = await c.deps.callAgent({ agent, prompt, sessionId: s.id, resume: s.started, schema });
+      const reply = await c.deps.callAgent({ agent, name, model, effort, prompt, sessionId: s.id, resume: s.started, schema });
       s.started = true;
-      s.costUsd = reply.costUsd;
+      book(reply.costUsd, reply.run);
       if (agent !== 'command') s.answers = seen;
       return { output: reply.output as T, text: reply.text };
     } catch (e) {
       if (!(e instanceof AgentError)) throw e;
       s.started ||= e.sessionStarted;
-      s.costUsd = Math.max(s.costUsd, e.costUsd);
+      book(e.costUsd, e.run);
       await c.deps.save(c.state);
+      if (e.limit) {
+        // With a known reset the gate waits before the next try, or leaves at the weekly limit.
+        const known = openLimit(c);
+        if (!known && /week/i.test(e.message)) throw new Pause(e.message);
+        if (!known) await c.deps.waitUntil(Date.now() + RETRY_MS, `${e.message}. The reset time is unknown, trying again later`);
+        if (s.started) prompt = P.CONTINUE;
+        continue;
+      }
       // No JSON is a failed call, never an empty list of findings.
       const a = await c.deps.ask(`${agent} did not return a valid answer: ${e.message}`, { r: 'retry the call', s: 'stop' });
       if (a === 's') throw new Stop(`${agent} did not return an answer`);
@@ -130,7 +190,8 @@ async function call<T>(c: Ctx, agent: AgentName | 'command', key: string, prompt
 }
 
 // The agent stops at an open choice: nothing else runs until the owner answers, and the answers go back to the same session.
-async function consult<T extends { questions: Question[] }>(c: Ctx, agent: AgentName, key: string, prompt: string, schema: object): Promise<T> {
+async function consult<T extends { questions: Question[] }>(c: Ctx, agent: AgentName, prompt: string, schema: object): Promise<T> {
+  const key = sessionKey(c.state, agent);
   let out = (await call<T>(c, agent, key, prompt, schema)).output;
   while (out.questions.length) {
     const answers: Answer[] = [];
@@ -146,20 +207,44 @@ async function consult<T extends { questions: Question[] }>(c: Ctx, agent: Agent
   return out;
 }
 
-// After a done debate the implementer, who saw every change, proposes the commit subject; checked like the commit-msg hook.
+// After a done debate a new implementer session proposes the commit subject from the handoff; checked like the commit-msg hook.
 // One retry with the error; a second bad subject goes to the owner as it is.
 export async function commitMessage(state: State, deps: Deps, git = DEFAULTS.git): Promise<{ message: string; error: string | null }> {
-  const c: Ctx = { state, planPaths: [], deps, skills: DEFAULTS.skills, budgetLock: Promise.resolve() };
+  const c: Ctx = { state, planPaths: [], deps, skills: { base: {}, byPath: [] }, gateLock: Promise.resolve() };
   const task = P.commit(git.commitTypes, state.branch);
-  let prompt = task;
+  let prompt = P.join(task, await handoff(c));
   for (let attempt = 1; ; attempt++) {
-    const { message } = await consult<CommitOutput>(c, 'implementer', 'implementer', prompt, commitSchema);
+    const { message } = await consult<CommitOutput>(c, 'implementer', prompt, commitSchema);
     const error = checkSubject(message, git);
     if (!error || attempt === 2) {
       await deps.save(state);
       return { message, error };
     }
     prompt = P.join(task, `## Message check\n\n"${message}": ${error}`);
+  }
+}
+
+const openLimit = (c: Ctx) => {
+  const { fiveHour, weekly } = c.deps.limits();
+  return [fiveHour, weekly].some((w) => w?.rejected && w.resetsAt > Date.now());
+};
+
+// Runs before every call: waits out the 5-hour limit, and saves and leaves at the weekly one, whose reset is days away.
+async function limitGate(c: Ctx) {
+  const { fiveHour, weekly } = c.deps.limits();
+  // The commit message after a done debate is a small step.
+  const near = (w: Limits['weekly']) => w && w.resetsAt > Date.now() && (w.rejected || (w.percent >= LIMIT_PERCENT && c.state.phase !== 'done'));
+  if (weekly && near(weekly)) {
+    const at = `it resets ${dateTime(weekly.resetsAt)}`;
+    if (weekly.rejected) throw new Pause(`the weekly usage limit is reached; ${at}`);
+    if (!c.weeklyAsked) {
+      const a = await c.deps.ask(`The weekly usage limit is at ${weekly.percent}%; ${at}. Continue?`, { y: 'yes, use the rest', n: 'no, save and exit' });
+      if (a !== 'y') throw new Pause(`the weekly usage limit is at ${weekly.percent}%; ${at}`);
+      c.weeklyAsked = true;
+    }
+  }
+  if (fiveHour && near(fiveHour)) {
+    await c.deps.waitUntil(fiveHour.resetsAt + RESET_MARGIN_MS, fiveHour.rejected ? 'The 5-hour usage limit is reached' : `The 5-hour usage limit is at ${fiveHour.percent}%`);
   }
 }
 
@@ -202,6 +287,16 @@ async function nextRoundOrPhase(c: Ctx, blocking: { id: string; text: string }[]
   await c.deps.save(c.state);
 }
 
+// Stays for the rest of the debate: the state keeps the changed table.
+function switchToOpus(c: Ctx) {
+  const { state } = c;
+  const { model } = state.agents.implementer;
+  if (state.round < SWITCH_AFTER_ROUND || !/sonnet|haiku/i.test(model)) return;
+  state.agents.implementer = { ...state.agents.implementer, model: 'opus' };
+  state.switched = { round: state.round, from: model };
+  c.deps.log(`Round ${state.round} still has blocking findings: the implementer switches from ${model} to opus until the end of this debate.`);
+}
+
 async function enter(c: Ctx, phase: Phase) {
   c.state.phase = phase;
   c.state.round = 1;
@@ -216,26 +311,29 @@ async function implementation(c: Ctx) {
     const prev = r > 1 ? roundLog(c, 'implementation', r - 1) : undefined;
 
     await step(c, log, 'implementer', async () => {
-      const skills = P.skillsBlock(await newSkills(c, 'implementer', 'implementer'));
       if (prev) {
-        const prompt = P.join(P.FIX, skills, P.findingsBlock('Findings of the critic', prev.critic!.findings.filter((f) => !dismissed(c.state, f.id))), P.verifyBlock(prev.verify!));
-        return consult<ImplementerOutput>(c, 'implementer', 'implementer', prompt, implementerSchema);
+        const prompt = P.join(P.FIX, await handoff(c), P.findingsBlock('Findings of the critic', prev.critic!.findings.filter((f) => !dismissed(c.state, f.id))));
+        return consult<ImplementerOutput>(c, 'implementer', prompt, implementerSchema);
       }
       // Questions before the first line of code.
-      await consult(c, 'implementer', 'implementer', P.join(P.PREFLIGHT, planWithProject(state), skills), questionsSchema);
-      return consult<ImplementerOutput>(c, 'implementer', 'implementer', P.IMPLEMENT, implementerSchema);
+      await consult(c, 'implementer', P.join(P.PREFLIGHT, planWithProject(state), await newSkills(c, 'implementer')), questionsSchema);
+      return consult<ImplementerOutput>(c, 'implementer', P.IMPLEMENT, implementerSchema);
     });
     const verify = await step(c, log, 'verify', () => deps.verify());
     const critic = await step(c, log, 'critic', async () => {
-      const skills = P.skillsBlock(await newSkills(c, 'critic', 'critic'));
-      const diff = P.diffBlock(await deps.diff());
-      const prompt = prev
-        ? P.join(P.CRITIC_NEXT, skills, P.responsesBlock(log.implementer!.responses), diff, P.verifyBlock(verify))
-        : P.join(P.CRITIC_FIRST, planWithProject(state), skills, diff, P.verifyBlock(verify));
-      return consult<Review>(c, 'critic', 'critic', prompt, reviewSchema);
+      const prompt = P.join(
+        prev ? P.CRITIC_NEXT : P.CRITIC_FIRST,
+        planWithProject(state),
+        await newSkills(c, 'critic'),
+        prev ? P.join(ownFindings(c, 'critic'), P.responsesBlock(log.implementer!.responses)) : '',
+        P.diffBlock(await deps.diff()),
+        P.verifyBlock(verify),
+      );
+      return consult<Review>(c, 'critic', prompt, reviewSchema);
     });
 
     const blocking = critic.findings.filter((f) => f.blocking && !dismissed(c.state, f.id)).map(item);
+    if (blocking.length || !verify.ok) switchToOpus(c);
     await nextRoundOrPhase(c, blocking, verify.ok, 'review');
   }
 }
@@ -250,15 +348,18 @@ async function review(c: Ctx) {
     if (!log.security || !log.arch) {
       const diff = P.diffBlock(await deps.diff());
       // Reviewers get the green verify that let the review start, or the one from the previous review round.
-      const lastVerify = P.verifyBlock([...state.rounds].reverse().find((x) => x.verify)!.verify!);
+      const lastVerify = P.verifyBlock(state.rounds.findLast((x) => x.verify)!.verify!);
       const reviewer = async (agent: AgentName, key: 'security' | 'arch') =>
         step(c, log, key, async () => {
-          const skills = P.skillsBlock(await newSkills(c, agent, key));
-          const own = prev?.[key]?.findings ?? [];
-          const prompt = prev
-            ? P.join(P.REVIEW_NEXT, skills, P.findingsBlock('Your findings from the previous round', own), P.responsesBlock(prev.implementer?.responses ?? []), P.decisionsBlock(prev.judge?.decisions ?? []), diff, lastVerify)
-            : P.join(P.REVIEW_FIRST, planWithProject(state), skills, diff, lastVerify);
-          return consult<Review>(c, agent, key, prompt, reviewSchema);
+          const prompt = P.join(
+            prev ? P.REVIEW_NEXT : P.REVIEW_FIRST,
+            planWithProject(state),
+            await newSkills(c, agent),
+            prev ? P.join(ownFindings(c, key), P.responsesBlock(prev.implementer?.responses ?? []), P.decisionsBlock(prev.judge?.decisions ?? [])) : '',
+            diff,
+            lastVerify,
+          );
+          return consult<Review>(c, agent, prompt, reviewSchema);
         });
       // Both reviewers are read-only, so they run side by side.
       await Promise.all([reviewer('reviewer-security', 'security'), reviewer('reviewer-arch', 'arch')]);
@@ -270,21 +371,21 @@ async function review(c: Ctx) {
     }
 
     await step(c, log, 'implementer', async () => {
-      const prompt = P.join(P.FIX, P.findingsBlock('Findings of the reviewers', findings));
-      return consult<ImplementerOutput>(c, 'implementer', 'implementer', prompt, implementerSchema);
+      const prompt = P.join(P.FIX, await handoff(c), P.findingsBlock('Findings of the reviewers', findings));
+      return consult<ImplementerOutput>(c, 'implementer', prompt, implementerSchema);
     });
     const verify = await step(c, log, 'verify', () => deps.verify());
     const judge = await step(c, log, 'judge', async () => {
       const prompt = P.join(
         P.JUDGE,
-        r === 1 ? planWithProject(state) : '',
+        planWithProject(state),
         P.findingsBlock('Findings of the reviewers', findings),
         P.responsesBlock(log.implementer!.responses),
         P.diffBlock(await deps.diff()),
         P.verifyBlock(verify),
       );
       // A fresh judge every round, with everything in the prompt, so it decides on the current code alone.
-      return consult<Judgement>(c, 'judge', `judge-${r}`, prompt, judgeSchema);
+      return consult<Judgement>(c, 'judge', prompt, judgeSchema);
     });
 
     const blocking = judge.decisions
@@ -303,13 +404,11 @@ async function tools(c: Ctx) {
       const cr = await step(c, log, 'codeReview', async () => (await call(c, 'command', 'code-review', '/code-review')).text);
       const sr = await step(c, log, 'securityReview', async () => (await call(c, 'command', 'security-review', '/security-review')).text);
       await step(c, log, 'implementer', async () => {
-        const prompt = P.join(P.FIX_TOOLS, `## /code-review\n\n${cr}`, `## /security-review\n\n${sr}`);
-        return consult<ImplementerOutput>(c, 'implementer', 'implementer', prompt, implementerSchema);
+        const prompt = P.join(P.FIX_TOOLS, await handoff(c), `## /code-review\n\n${cr}`, `## /security-review\n\n${sr}`);
+        return consult<ImplementerOutput>(c, 'implementer', prompt, implementerSchema);
       });
     } else {
-      const prev = roundLog(c, 'tools', r - 1);
-      await step(c, log, 'implementer', () =>
-        consult<ImplementerOutput>(c, 'implementer', 'implementer', P.join(P.FIX_VERIFY, P.verifyBlock(prev.verify!)), implementerSchema));
+      await step(c, log, 'implementer', async () => consult<ImplementerOutput>(c, 'implementer', P.join(P.FIX_VERIFY, await handoff(c)), implementerSchema));
     }
     const verify = await step(c, log, 'verify', () => deps.verify());
     if (verify.ok) {

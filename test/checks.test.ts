@@ -21,10 +21,10 @@ describe('config.mjs', () => {
 
   it('merges objects key by key; arrays and values replace the default', () => {
     const dir = tempDir('cfg-');
-    write(dir, '.claude/devloop.json', JSON.stringify({ mainBranch: 'develop', debate: { maxRounds: 5, effort: { judge: 'xhigh' } }, git: { commitTypes: ['feat'] } }));
+    write(dir, '.claude/devloop.json', JSON.stringify({ mainBranch: 'develop', debate: { maxRounds: 5, profiles: { max: { judge: { effort: 'xhigh' } } } }, git: { commitTypes: ['feat'] } }));
     const c = loadConfig(dir);
     expect(c.mainBranch).toBe('develop');
-    expect(c.debate).toMatchObject({ maxRounds: 5, budgetStepUsd: 30, effort: { judge: 'xhigh', critic: 'xhigh' } });
+    expect(c.debate).toMatchObject({ maxRounds: 5, budgetStepUsd: 30, profiles: { max: { judge: { model: 'opus', effort: 'xhigh' }, critic: { effort: 'xhigh' } } } });
     expect(c.git).toEqual({ ...DEFAULTS.git, commitTypes: ['feat'] });
     expect(DEFAULTS.mainBranch).toBe('main');
   });

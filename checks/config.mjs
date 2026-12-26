@@ -9,6 +9,7 @@ export const CONFIG_FILE = '.claude/devloop.json';
 export const DEFAULTS = {
   mainBranch: 'main',
   verify: '',
+  check: '',
   docs: { rules: [], protections: '', adr: '', locked: [] },
   plan: { sections: ['Rules', 'Acceptance criteria', 'Paths'], paths: 'Paths' },
   skills: {
@@ -24,8 +25,35 @@ export const DEFAULTS = {
   debate: {
     maxRounds: 3,
     budgetStepUsd: 30,
-    model: 'opus',
-    effort: { implementer: 'xhigh', critic: 'xhigh', 'reviewer-security': 'xhigh', 'reviewer-arch': 'xhigh', judge: 'high', command: 'xhigh' },
+    profile: 'max',
+    // `command` is for /code-review and /security-review.
+    profiles: {
+      economy: {
+        implementer: { model: 'sonnet', effort: 'medium' },
+        critic: { model: 'sonnet', effort: 'high' },
+        'reviewer-security': { model: 'opus', effort: 'high' },
+        'reviewer-arch': { model: 'sonnet', effort: 'medium' },
+        judge: { model: 'sonnet', effort: 'high' },
+        command: { model: 'sonnet', effort: 'high' },
+      },
+      balanced: {
+        implementer: { model: 'sonnet', effort: 'high' },
+        critic: { model: 'opus', effort: 'high' },
+        'reviewer-security': { model: 'opus', effort: 'xhigh' },
+        'reviewer-arch': { model: 'opus', effort: 'high' },
+        judge: { model: 'opus', effort: 'high' },
+        command: { model: 'opus', effort: 'high' },
+      },
+      max: {
+        implementer: { model: 'opus', effort: 'xhigh' },
+        critic: { model: 'opus', effort: 'xhigh' },
+        'reviewer-security': { model: 'opus', effort: 'xhigh' },
+        'reviewer-arch': { model: 'opus', effort: 'xhigh' },
+        judge: { model: 'opus', effort: 'high' },
+        command: { model: 'opus', effort: 'xhigh' },
+      },
+    },
+    keepAwake: true,
     dir: '.debate',
     // Generated files left out of the diff the agents get.
     diffExclude: ['**/package-lock.json', '**/yarn.lock', '**/pnpm-lock.yaml', '**/packages.lock.json', '**/Migrations/*.Designer.cs', '**/*ModelSnapshot.cs', '**/routeTree.gen.ts'],

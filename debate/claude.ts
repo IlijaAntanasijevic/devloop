@@ -1,8 +1,11 @@
 import { spawn } from 'node:child_process';
 import { IMPLEMENTER_GIT_DENY } from '../hooks/git-guard.mjs';
 import type { Effort } from './args.ts';
+import { eventReader } from './events.ts';
+import type { CliResult, Listener } from './events.ts';
+import { isLimitText } from './limits.ts';
 import { AgentError } from './types.ts';
-import type { AgentCall, AgentReply } from './types.ts';
+import type { AgentCall, AgentReply, RunStats } from './types.ts';
 
 export const PLUGIN = 'devloop';
 
@@ -11,81 +14,98 @@ export const PLUGIN = 'devloop';
 // No AskUserQuestion: under -p nobody answers it, so questions go through the JSON `questions` field.
 export const IMPLEMENTER_DENY = IMPLEMENTER_GIT_DENY.map((g) => `Bash(git ${g} *)`).concat('Bash(gh *)', 'AskUserQuestion');
 
+// Light start: every tool an agent does not need is tokens in each of its calls.
+const READ = ['Read', 'Grep', 'Glob'];
+const TOOLS = {
+  implementer: [...READ, 'Edit', 'Write', 'Bash'],
+  // /security-review hands its search and its false-positive check to subagents.
+  command: [...READ, 'Bash', 'Agent'],
+};
+
 // Read-only git for the bundled /code-review and /security-review.
-const COMMAND_ALLOW = ['Read', 'Grep', 'Glob', 'Bash(git diff *)', 'Bash(git log *)', 'Bash(git status *)', 'Bash(git show *)'];
+const COMMAND_ALLOW = [...READ, 'Bash(git diff *)', 'Bash(git log *)', 'Bash(git status *)', 'Bash(git show *)'];
 
-// debate.model and debate.effort from the config. Both go on the command line:
-// `effort` in agent frontmatter does not apply under `--agent`, and `--model` overrides the frontmatter model.
-// `effortAll` (--effort) replaces the table for every agent; `securityEffort` (--security-effort) wins over both for the security passes.
-export type CliOptions = { pluginDir: string; model: string; effort: Record<AgentCall['agent'], string>; effortAll?: Effort; securityEffort?: Effort };
+// `effortAll` (--effort) replaces the profile's effort for every agent; `securityEffort` (--security-effort) wins over both for the security passes.
+export type CliOptions = { pluginDir: string; effortAll?: Effort; securityEffort?: Effort };
 
-// Both security passes: the reviewer agent and the bundled command (prompt as sent by loop.ts).
-const isSecurity = (req: AgentCall) => req.agent === 'reviewer-security' || (req.agent === 'command' && req.prompt === '/security-review');
+// Both security passes: the reviewer agent and the bundled command.
+const isSecurity = (req: AgentCall) => req.name === 'reviewer-security' || req.name === '/security-review';
+
+export const effortOf = (req: AgentCall, o: CliOptions): string => (isSecurity(req) ? o.securityEffort : undefined) ?? o.effortAll ?? req.effort;
 
 export function cliArgs(req: AgentCall, o: CliOptions): string[] {
-  const effort = (isSecurity(req) ? o.securityEffort : undefined) ?? o.effortAll ?? o.effort[req.agent];
   // Project settings only, so the owner's personal plugins and hooks stay out of the agents; this plugin comes in through --plugin-dir.
-  const args = ['-p', '--setting-sources', 'project', '--plugin-dir', o.pluginDir, '--output-format', 'json', '--model', o.model, '--effort', effort];
+  // --strict-mcp-config without a config: no personal connections either.
+  // Model and effort go on the command line: `effort` in agent frontmatter does not apply under `--agent`, and `--model` overrides the frontmatter model.
+  const args = ['-p', '--setting-sources', 'project', '--strict-mcp-config', '--plugin-dir', o.pluginDir, '--output-format', 'stream-json', '--verbose', '--model', req.model, '--effort', effortOf(req, o)];
   args.push(...(req.resume ? ['--resume', req.sessionId] : ['--session-id', req.sessionId]));
   if (req.schema) args.push('--json-schema', JSON.stringify(req.schema));
   if (req.agent === 'command') {
-    args.push('--permission-mode', 'dontAsk', '--allowedTools', ...COMMAND_ALLOW);
+    args.push('--tools', TOOLS.command.join(','), '--permission-mode', 'dontAsk', '--allowedTools', ...COMMAND_ALLOW);
   } else {
     args.push('--agent', `${PLUGIN}:${req.agent}`);
     if (req.agent === 'implementer') {
-      args.push('--permission-mode', 'acceptEdits', '--allowedTools', 'Bash', '--disallowedTools', ...IMPLEMENTER_DENY);
+      args.push('--tools', TOOLS.implementer.join(','), '--permission-mode', 'acceptEdits', '--allowedTools', 'Bash', '--disallowedTools', ...IMPLEMENTER_DENY);
     } else {
-      // Tools come from the agent's frontmatter (Read, Grep, Glob, StructuredOutput); nothing else is approved.
-      args.push('--permission-mode', 'dontAsk');
+      // The same tools as in the agent's frontmatter; nothing else is approved.
+      args.push('--tools', READ.join(','), '--permission-mode', 'dontAsk');
     }
   }
   return args;
 }
 
-type CliResult = {
-  is_error?: boolean;
-  subtype?: string;
-  session_id?: string;
-  result?: string;
-  structured_output?: unknown;
-  total_cost_usd?: number;
-  errors?: string[];
-};
+type Run = ReturnType<ReturnType<typeof eventReader>['end']> & { exitCode: number | null; effort: string };
 
-// Turns the CLI's JSON into a reply; anything short of a usable answer is an AgentError.
-export function parseReply(stdout: string, exitCode: number | null, wantsJson: boolean): AgentReply {
-  let r: CliResult;
-  try {
-    r = JSON.parse(stdout);
-  } catch {
-    throw new AgentError(`the output is not JSON (exit ${exitCode}): ${stdout.slice(0, 300)}`);
-  }
-  const fail = (msg: string) => {
+// Turns the events of a run into a reply; anything short of a usable answer is an AgentError.
+export function parseReply({ result: r, sessionStarted, noise, context, exitCode, effort }: Run, wantsJson: boolean): AgentReply {
+  type ModelUsage = NonNullable<CliResult['modelUsage']>[string];
+  const sum = (of: (m: ModelUsage) => number | undefined) => Object.values(r?.modelUsage ?? {}).reduce((n, m) => n + (of(m) ?? 0), 0);
+  const run: RunStats = {
+    ms: r?.duration_ms ?? 0,
+    effort,
+    // Not `usage`: it leaves out subagents, which do most of the work of /code-review.
+    tokens: {
+      input: sum((m) => m.inputTokens),
+      cacheRead: sum((m) => m.cacheReadInputTokens),
+      cacheWrite: sum((m) => m.cacheCreationInputTokens),
+      output: sum((m) => m.outputTokens),
+    },
+    context,
+  };
+  const fail = (msg: string, limit = false) => {
     const e = new AgentError(msg);
-    e.sessionStarted = !!r.session_id;
-    e.costUsd = r.total_cost_usd ?? 0;
+    e.sessionStarted = sessionStarted;
+    e.costUsd = r?.total_cost_usd ?? 0;
+    e.limit = limit;
+    e.run = run;
     return e;
   };
-  if (exitCode !== 0 || r.is_error || r.subtype !== 'success') throw fail(`${r.subtype ?? 'error'}: ${(r.errors ?? [r.result ?? '']).join('; ').slice(0, 300)}`);
+  if (!r) throw fail(`the output has no result event (exit ${exitCode}); if this repeats, this version of claude may not be supported: ${noise.slice(0, 300)}`, isLimitText(noise));
+  if (exitCode !== 0 || r.is_error || r.subtype !== 'success') {
+    const text = (r.errors ?? [r.result ?? '']).join('; ');
+    throw fail(`${r.is_error && r.subtype === 'success' ? 'error' : (r.subtype ?? 'error')}: ${text.slice(0, 300)}`, isLimitText(text));
+  }
   if (wantsJson && r.structured_output === undefined) throw fail('no structured_output');
-  return { output: r.structured_output, text: r.result ?? '', costUsd: r.total_cost_usd ?? 0 };
+  return { output: r.structured_output, text: r.result ?? '', costUsd: r.total_cost_usd ?? 0, run };
 }
 
-export function callClaude(root: string, o: CliOptions) {
+export function callClaude(root: string, o: CliOptions, on: (name: string) => Listener) {
   return (req: AgentCall): Promise<AgentReply> =>
     new Promise((resolve, reject) => {
       // The prompt goes through stdin: skills and diff are too long for an argument.
       const child = spawn('claude', cliArgs(req, o), { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] });
-      let out = '';
-      child.stdout.on('data', (d) => (out += d));
+      const events = eventReader(root, on(req.name));
+      child.stdout.setEncoding('utf8').on('data', (d: string) => events.feed(d));
       child.on('error', reject);
-      child.on('close', (code) => {
+      child.on('close', (exitCode) => {
         try {
-          resolve(parseReply(out, code, !!req.schema));
+          resolve(parseReply({ ...events.end(), exitCode, effort: effortOf(req, o) }, !!req.schema));
         } catch (e) {
           reject(e);
         }
       });
+      // A claude that ends before it reads the prompt is reported by its exit code.
+      child.stdin.on('error', () => {});
       child.stdin.end(req.prompt);
     });
 }
