@@ -7,13 +7,15 @@ export type Effort = (typeof EFFORT_LEVELS)[number];
 export const USAGE = `Usage: devloop debate [options] <plan.md>
 
 Options:
-  --effort <level>           Effort for every agent in this run (${EFFORT_LEVELS.join(', ')}).
-                             Without it: debate.effort from .claude/devloop.json.
+  --profile <name>           Model and effort per agent: economy, balanced or max.
+                             Without it: debate.profile from .claude/devloop.json.
+  --effort <level>           Effort for every agent in this run (${EFFORT_LEVELS.join(', ')});
+                             wins over the profile.
   --security-effort <level>  Effort for reviewer-security and /security-review;
                              wins over --effort.
   -h, --help                 This help.`;
 
-export type Cli = { help: true } | { help: false; plan: string; effort?: Effort; securityEffort?: Effort };
+export type Cli = { help: true } | { help: false; plan: string; profile?: string; effort?: Effort; securityEffort?: Effort };
 
 // Throws Error with a readable message on bad input; the caller prints it with USAGE.
 export function parseCli(argv: string[]): Cli {
@@ -22,7 +24,7 @@ export function parseCli(argv: string[]): Cli {
     parsed = parseArgs({
       args: argv,
       allowPositionals: true,
-      options: { effort: { type: 'string' }, 'security-effort': { type: 'string' }, help: { type: 'boolean', short: 'h' } },
+      options: { profile: { type: 'string' }, effort: { type: 'string' }, 'security-effort': { type: 'string' }, help: { type: 'boolean', short: 'h' } },
     });
   } catch {
     throw new Error('Unknown option, or an option without a value.');
@@ -36,6 +38,7 @@ export function parseCli(argv: string[]): Cli {
   return {
     help: false,
     plan: positionals[0],
+    profile: values.profile,
     effort: values.effort as Effort | undefined,
     securityEffort: values['security-effort'] as Effort | undefined,
   };

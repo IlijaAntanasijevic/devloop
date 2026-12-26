@@ -26,11 +26,35 @@ After the installation, in a Claude session of the project: `/devloop:init`.
 - `/devloop:init`: looks the project over, asks for the config values and writes `.claude/devloop.json`, copies the checks into `tools/checks/` and the git hooks into `.githooks/`, and optionally a CI workflow and `tools/verify.sh`. Only the owner starts it, the first time and after a new version of the plugin; for a file that differs it shows the difference and asks.
 - `/devloop:new-skill`: a new project skill (rules, checklist, typical mistakes, example, evals and `trigger.json`) through skill-creator, which must be installed; adds it to the skill map after a confirmation.
 - `devloop debate [options] <plan.md>`: the debate loop for the current feature branch, from the project folder. The plan is markdown with the sections from `plan.sections`; the lines in the paths section are `- path`. The state and the report are in `<debate.dir>/<branch>/`; the report is pasted into the PR. After a finished debate it prints a suggested commit message and the next steps.
-  - `--effort <level>`: effort for every agent in this run (`low`, `medium`, `high`, `xhigh`, `max`).
+  - `--profile <name>`: `economy`, `balanced` or `max` (below); also changes the profile of a resumed debate.
+  - `--effort <level>`: effort for every agent in this run (`low`, `medium`, `high`, `xhigh`, `max`); wins over the profile.
   - `--security-effort <level>`: effort for `reviewer-security` and `/security-review`; wins over `--effort`.
   - `--help`: the options.
+- `devloop check` and `devloop verify`: the project's quick and full command. The exit code decides: one line after a pass; after a failure the unchanged end of the output and the path to the full log in `<debate.dir>/<branch>/logs/`.
+- `devloop stats [branch]`: cost, tokens and time per agent of a debate, and which commands put the most into the context.
 - `devloop pentest`: an interactive pentest agent against a target from the lists `pentest.hosts` and `pentest.suffixes`.
 - `devloop init status|copy [--ci] [--replace a,b]` and `devloop config merge < patch.json`: the mechanics of init and new-skill; the skills call them.
+
+## How a debate runs
+
+- **New session each round.** Every agent starts each round in a new session with a handoff: the plan, your answers, earlier work, open findings and the changed files. Only questions and retries go back into the same session.
+- **Light start.** An agent gets only the tools it needs, and none of your personal settings or connections.
+- **Profiles** (model and effort):
+
+  | Agent | `economy` | `balanced` | `max` (default) |
+  |---|---|---|---|
+  | implementer | sonnet, medium | sonnet, high | opus, xhigh |
+  | critic | sonnet, high | opus, high | opus, xhigh |
+  | reviewer-security | opus, high | opus, xhigh | opus, xhigh |
+  | reviewer-arch | sonnet, medium | opus, high | opus, xhigh |
+  | judge | sonnet, high | opus, high | opus, high |
+  | `/code-review`, `/security-review` | sonnet, high | opus, high | opus, xhigh |
+
+  If the plan mentions sign-in, payments, personal data or migrations, a cheaper profile asks whether to use `max`.
+- **Switch to Opus.** If blocking findings or a red verify are left after the second critic round, a cheaper implementer switches to Opus until the end of that debate. The report says so.
+- **Usage limits.** From 90% of the 5-hour limit no new call starts; the debate waits for the reset and continues the same step. A limit in the middle of a call continues the same session. From 90% of the weekly limit it asks once; when the weekly limit is reached it saves, exits and shows the date. Resume with the same command.
+- **Keep-awake.** The computer does not go to sleep during a debate (macOS and Windows; not with a closed lid).
+- **`origin/HEAD` is needed**, because `/security-review` compares with it. If it is missing, the debate does not start and prints the command that sets it.
 
 ## Config `.claude/devloop.json`
 
@@ -40,6 +64,7 @@ Every field is optional. Process values have defaults; project values have none 
 |---|---|---|
 | `mainBranch` | `main` | The main branch: no commits and pushes to it, the diff is against it |
 | `verify` | none | The command for the build, lint and tests; the debate does not start without it |
+| `check` | none | A quick command for the implementer while it works; without it, `verify` |
 | `docs.rules` | none | Files with the project's rules; without them the agents rely on `CLAUDE.md` |
 | `docs.protections` | none | The protection table (every row has a test, lint, ADR or ops checklist) |
 | `docs.adr` | none | The folder with ADRs |
@@ -48,7 +73,9 @@ Every field is optional. Process values have defaults; project values have none 
 | `skills.base` | implementer: `devloop:code-quality`; critic: `devloop:security-privacy` and `devloop:code-quality`; reviewer-security: `devloop:security-privacy`; reviewer-arch: `devloop:quality-ops` and `devloop:code-quality` | Skills an agent always gets |
 | `skills.byPath` | none | `[{ "pattern": "<regex>", "skills": [...] }]`: the implementer and the critic get skills by the paths in the plan and the diff |
 | `debate.maxRounds`, `debate.budgetStepUsd` | `3`, `30` | Rounds per phase before the owner is asked; the cost step after which the script asks "Continue?" |
-| `debate.model`, `debate.effort` | `opus`; `xhigh`, judge `high` | Model and effort per agent (`command` is for `/code-review` and `/security-review`) |
+| `debate.profile` | `max` | The profile when `--profile` is not given |
+| `debate.profiles` | the table above | `{ "balanced": { "critic": { "model": "opus", "effort": "xhigh" } } }` changes one value; `command` is for `/code-review` and `/security-review` |
+| `debate.keepAwake` | `true` | Keep the computer awake during a debate |
 | `debate.dir` | `.debate` | The folder for the state and the report; goes into `.gitignore` |
 | `debate.diffExclude` | lock files and generated EF Core and TanStack Router files | Globs of generated files left out of the diff the agents get; your list replaces the default one |
 | `git.commitTypes`, `git.branch` | 10 Conventional Commits types; `feat\|fix\|chore/<area>-<description>` | The form of a commit message and a branch name |

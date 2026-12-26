@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // devloop debate [options] <plan.md>                debate loop for the current feature branch, from inside the project; --help lists the options
+// devloop check | devloop verify                    the project's quick and full check: one line after a pass, the end of the output after a failure
+// devloop stats [branch]                            cost, tokens and time per agent of a debate
 // devloop pentest                                   pentest agent, interactive
 // devloop init status|copy [--ci] [--replace a,b]   files /devloop:init copies into the project
 // devloop config merge < patch.json                 merges a checked patch into .claude/devloop.json
@@ -34,6 +36,12 @@ async function setup() {
 if (cmd === 'debate') {
   const { debate } = await import('../debate/main.ts');
   process.exit(await debate(args, root));
+} else if (cmd === 'check' || cmd === 'verify') {
+  const { check } = await import('../debate/main.ts');
+  process.exit(await check(cmd));
+} else if (cmd === 'stats') {
+  const { stats } = await import('../debate/main.ts');
+  process.exit(await stats(arg));
 } else if (cmd === 'pentest') {
   // The agent learns where the wrappers are; pentest-guard lets its Bash run only those files.
   const wrappers = `The Bash wrappers are in ${root}/pentest/ (http.sh, zap-baseline.sh, zap-api.sh, nuclei.sh). Call them by full path, in quotes if the path has a space.`;
@@ -47,6 +55,6 @@ if (cmd === 'debate') {
     process.exit(1);
   }
 } else {
-  console.error('Usage: devloop debate [options] <plan.md> | devloop pentest | devloop init status|copy [--ci] [--replace a,b] | devloop config merge < patch.json');
+  console.error('Usage: devloop debate [options] <plan.md> | devloop check | devloop verify | devloop stats [branch] | devloop pentest | devloop init status|copy [--ci] [--replace a,b] | devloop config merge < patch.json');
   process.exit(1);
 }

@@ -25,7 +25,7 @@ describe('validate', () => {
         verify: 'npm test',
         docs: { rules: ['docs/rules.md'], locked: ['docs/'] },
         skills: { base: { critic: ['shop-backend'] }, byPath: [{ pattern: '^backend/', skills: ['shop-backend'] }] },
-        debate: { maxRounds: 5, effort: { judge: 'xhigh' } },
+        debate: { maxRounds: 5, profile: 'balanced', profiles: { balanced: { judge: { effort: 'xhigh' } } }, keepAwake: false },
         git: { branch: '^feat/.+$' },
       }),
     ).not.toThrow();

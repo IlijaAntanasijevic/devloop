@@ -51,7 +51,8 @@ export function renderReport(s: State): string {
     : '_The agents had no questions._';
   return [
     '## Debate report',
-    `Branch \`${s.branch}\` · outcome: **${PHASE[s.phase]}**${s.stopReason ? ` (${s.stopReason})` : ''} · estimated cost: $${totalCost(s).toFixed(2)}`,
+    `Branch \`${s.branch}\` · outcome: **${PHASE[s.phase]}**${s.stopReason ? ` (${s.stopReason})` : ''} · profile: ${s.profile} · estimated cost: $${totalCost(s).toFixed(2)}`,
+    ...(s.switched ? [`The implementer switched from ${s.switched.from} to opus after critic round ${s.switched.round}, because blocking findings were left.`] : []),
     ...s.rounds.map(round),
     '### Owner decisions in the terminal',
     owner,

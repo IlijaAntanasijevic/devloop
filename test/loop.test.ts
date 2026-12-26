@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../checks/config.mjs';
 import { commitMessage, newState, progress, runDebate, statusLine, totalCost } from '../debate/loop.ts';
 import { nextSteps, renderReport } from '../debate/report.ts';
+import { renderStats } from '../debate/stats.ts';
+import { Pause } from '../debate/types.ts';
 import type { State } from '../debate/types.ts';
 import { agentError, agentsOf, asking, decision, finding, impl, judgement, makeDeps, named, ok, review } from './harness.ts';
 import type { Opts } from './harness.ts';
@@ -51,7 +53,10 @@ describe('limits and project from the config', () => {
       base: { critic: ['devloop:security-privacy'], 'reviewer-arch': ['devloop:quality-ops'] },
       byPath: [{ pattern: '^web/', skills: ['frontend'] }, { pattern: '^api/', skills: ['backend'] }],
     });
-    expect(h.skillCalls).toEqual([['frontend', 'backend'], ['devloop:security-privacy', 'frontend', 'backend'], ['devloop:quality-ops']]);
+    expect(h.skillCalls).toEqual([
+      ['frontend', 'backend'], ['devloop:security-privacy', 'frontend', 'backend'], ['devloop:quality-ops'],
+      ['frontend', 'backend'], // the tools fix is a new session
+    ]);
   });
 });
 
@@ -192,20 +197,22 @@ describe('review rounds and sessions', () => {
     expect(judges).toHaveLength(2);
     expect(judges[0].sessionId).not.toBe(judges[1].sessionId);
     expect(judges.map((j) => j.resume)).toEqual([false, false]);
-    expect(Object.keys(r.state.sessions)).toEqual(expect.arrayContaining(['judge-1', 'judge-2']));
-    expect(r.state.sessions['judge']).toBeUndefined();
-    expect(r.state.sessions['judge-1'].id).toBe(judges[0].sessionId);
-    expect(r.state.sessions['judge-2'].id).toBe(judges[1].sessionId);
+    expect(Object.keys(r.state.sessions)).toEqual(expect.arrayContaining(['judge-review-1', 'judge-review-2']));
+    expect(r.state.sessions['judge-review-1'].id).toBe(judges[0].sessionId);
+    expect(r.state.sessions['judge-review-2'].id).toBe(judges[1].sessionId);
+    // A fresh session needs the plan every time.
+    for (const j of judges) expect(j.prompt).toContain('PLAN');
   });
 
-  it('keeps one implementer session across phases and resumes it', async () => {
+  it('every agent starts a new session each round; only the questions before the code share one with the work', async () => {
     const r = await twoReviewRounds();
     const impls = named(r.calls, IMPL);
     expect(impls).toHaveLength(5);
-    expect(new Set(impls.map((c) => c.sessionId)).size).toBe(1);
-    expect(impls.map((c) => c.resume)).toEqual([false, true, true, true, true]);
+    expect(new Set(impls.map((c) => c.sessionId)).size).toBe(4);
+    expect(impls.map((c) => c.resume)).toEqual([false, true, false, false, false]);
     const sec = named(r.calls, SEC);
-    expect(sec.map((c) => c.resume)).toEqual([false, true]);
+    expect(sec.map((c) => c.resume)).toEqual([false, false]);
+    expect(sec[1].sessionId).not.toBe(sec[0].sessionId);
   });
 });
 
@@ -307,7 +314,7 @@ describe('agent errors', () => {
     const r = await run({ agents: { [CRITIC]: [agentError('late', { started: true, cost: 2 }), ok(review())] }, asks: ['r'] });
     const critics = named(r.calls, CRITIC);
     expect(critics.map((c) => c.resume)).toEqual([false, true]);
-    expect(r.state.sessions['critic'].started).toBe(true);
+    expect(r.state.sessions['critic-implementation-1'].started).toBe(true);
   });
 
   it('keeps the cost the failed call already spent', async () => {
@@ -324,14 +331,14 @@ describe('budget', () => {
   it('counts the latest cumulative total per session, not the sum of all replies', async () => {
     const r = await run({
       agents: {
-        [IMPL]: [ok(impl(), 6), ok(impl(), 12), ok(impl(), 24), ok(impl(), 26)],
+        [IMPL]: [ok(impl(), 6), ok(impl(), 12), ok(impl(), 4), ok(impl(), 2)],
         [CRITIC]: [ok(review(finding('C-1')), 3), ok(review(), 5)],
       },
     });
     expect(r.questions).toEqual([]);
-    expect(r.state.sessions['implementer'].costUsd).toBe(26);
-    expect(r.state.sessions['critic'].costUsd).toBe(5);
-    expect(totalCost(r.state)).toBe(31); // the sum of all replies would be 70
+    expect(r.state.sessions['implementer-implementation-1'].costUsd).toBe(12); // questions and work share the session
+    expect(r.state.sessions['critic-implementation-2'].costUsd).toBe(5);
+    expect(totalCost(r.state)).toBe(26); // the sum of all replies would be 32
     expect(r.state.phase).toBe('done');
   });
 
@@ -359,8 +366,8 @@ describe('budget', () => {
   it("'y' continues; the next question comes only at 60", async () => {
     const r = await run({
       agents: {
-        [IMPL]: [ok(impl()), ok(impl(), 30), ok(impl(), 40), ok(impl(), 40)],
-        [CRITIC]: [ok(review(finding('C-1')), 20), ok(review(), 25)],
+        [IMPL]: [ok(impl()), ok(impl(), 30), ok(impl(), 10), ok(impl(), 0)],
+        [CRITIC]: [ok(review(finding('C-1')), 20), ok(review(), 5)],
       },
       asks: ['y', 'y'],
     });
@@ -368,7 +375,7 @@ describe('budget', () => {
     expect(r.questions).toHaveLength(2);
     expect(r.questions[0].question).toContain('30.00');
     expect(r.questions[1].question).toContain('60.00');
-    // first ask before critic round 1, second before critic round 2 (implementer 40 + critic 20 = 60)
+    // first ask before critic round 1, second before critic round 2 (implementer 30 + 10, critic 20 = 60)
     const critics = r.events.map((e, i) => [e, i] as const).filter(([e]) => e === `call:${CRITIC}`).map(([, i]) => i);
     const asks = r.events.map((e, i) => [e, i] as const).filter(([e]) => e === 'ask').map(([, i]) => i);
     expect(asks[0]).toBe(critics[0] - 1);
@@ -389,13 +396,13 @@ describe('budget', () => {
 describe('resume from a saved state', () => {
   it('does not repeat finished steps: only the critic is called first', async () => {
     const state = newState('PLAN', 'feat/x');
-    state.sessions['implementer'] = { id: 'saved-impl', started: true, costUsd: 3, skills: [] };
+    state.sessions['implementer-implementation-1'] = { id: 'saved-impl', started: true, costUsd: 3, skills: [] };
     state.rounds.push({ phase: 'implementation', round: 1, implementer: impl(), verify: { ok: true, output: 'GREEN-OUT' } });
     const r = await run({}, state);
     expect(r.calls[0].key).toBe(CRITIC);
     expect(r.events[0]).toBe(`call:${CRITIC}`);
     expect(named(r.calls, IMPL)).toHaveLength(1); // only the tools-phase fix
-    expect(named(r.calls, IMPL)[0]).toMatchObject({ sessionId: 'saved-impl', resume: true });
+    expect(named(r.calls, IMPL)[0].prompt).toContain('PLAN');
     expect(r.events.filter((e) => e === 'verify')).toHaveLength(1);
     expect(r.state.phase).toBe('done');
   });
@@ -439,7 +446,7 @@ describe('agent questions', () => {
     expect(r.state.phase).toBe('done');
   });
 
-  it('every other agent gets the answer once, in its next prompt; the slash commands never do', async () => {
+  it('every new session gets the answers; the slash commands never do', async () => {
     const r = await run({
       agents: {
         [CRITIC]: [ok(asking(review(), 'Q1')), ok(review())],
@@ -449,7 +456,8 @@ describe('agent questions', () => {
       replies: ['B: option b'],
     });
     for (const key of [SEC, ARCH, JUDGE]) expect(named(r.calls, key)[0].prompt).toContain(OWNER);
-    expect(named(r.calls, IMPL).filter((c) => c.prompt.includes(OWNER))).toHaveLength(1);
+    // The review fix and the tools fix; the two calls before the question have nothing to get.
+    expect(named(r.calls, IMPL).map((c) => c.prompt.includes(OWNER))).toEqual([false, false, true, true]);
     for (const c of r.calls.filter((x) => x.key.startsWith('/'))) expect(c.prompt).not.toContain(OWNER);
   });
 
@@ -530,12 +538,13 @@ describe('next step after a done debate', () => {
   const done = () => ({ ...newState('PLAN', 'chore/debate-next-step'), phase: 'done' as const });
   const msg = (message: string) => ok({ message, questions: [] });
 
-  it('the implementer proposes the subject in its own session, checked like the commit-msg hook', async () => {
+  it('a new implementer session proposes the subject from the handoff, checked like the commit-msg hook', async () => {
     const s = done();
-    s.sessions['implementer'] = { id: 'saved-impl', started: true, costUsd: 3, skills: [] };
-    const h = makeDeps({ agents: { [IMPL]: [msg('chore(debate): print the next step')] } });
+    s.rounds.push({ phase: 'implementation', round: 1, implementer: { ...impl(), summary: 'WHAT-WAS-DONE' } });
+    const h = makeDeps({ changed: ['src/a.ts'], agents: { [IMPL]: [msg('chore(debate): print the next step')] } });
     expect(await commitMessage(s, h.deps)).toEqual({ message: 'chore(debate): print the next step', error: null });
-    expect(named(h.calls, IMPL)[0]).toMatchObject({ sessionId: 'saved-impl', resume: true });
+    expect(named(h.calls, IMPL)[0].resume).toBe(false);
+    for (const text of ['PLAN', 'WHAT-WAS-DONE', '`src/a.ts`']) expect(named(h.calls, IMPL)[0].prompt).toContain(text);
     expect(named(h.calls, IMPL)[0].prompt).toContain('Conventional Commits');
     // The implementer may not run `git branch`, so the task names the branch.
     expect(named(h.calls, IMPL)[0].prompt).toContain('`chore/debate-next-step`');
@@ -566,5 +575,211 @@ describe('next step after a done debate', () => {
     expect(text).toContain('does not pass the check (wrong form)');
     expect(text).toContain('Next step, after the decisions are written down:');
     expect(nextSteps(s, 'p.md', [], { message: 'm', error: null })).toContain('CLAUDE.md');
+  });
+});
+
+describe('handoff to a new session', () => {
+  it('the next implementer round gets the plan, project, earlier work, open findings, a red verify and the changed files', async () => {
+    const first = { ...impl('C-0'), summary: 'FIRST-ROUND' };
+    const r = await run(
+      { agents: { [IMPL]: [ok(impl()), ok(first), ok(impl()), ok(impl())], [CRITIC]: [ok(review(finding('C-1'))), ok(review())] }, verify: [false, true], changed: ['src/a.ts'] },
+      newState('PLAN', 'feat/x', { project: 'PROJECT-FACTS' }),
+    );
+    const { prompt, resume } = named(r.calls, IMPL)[2];
+    expect(resume).toBe(false);
+    for (const text of ['PLAN', 'PROJECT-FACTS', '<skill devloop:code-quality>', 'FIRST-ROUND', '"C-0"', '"C-1"', 'RED-OUT', '- `src/a.ts`']) expect(prompt).toContain(text);
+    expect(named(r.calls, IMPL)[3].prompt).not.toContain('RED-OUT'); // green since then
+  });
+
+  it('a red verify after a review fix reaches the next fix', async () => {
+    const r = await run({
+      agents: { [SEC]: () => ok(review(finding('S-1'))), [JUDGE]: [ok(judgement(decision('S-1', 'upheld', true))), ok(judgement(decision('S-1', 'dismissed', false)))] },
+      verify: [true, false, true],
+    });
+    expect(named(r.calls, IMPL)[2].prompt).not.toContain('RED-OUT');
+    expect(named(r.calls, IMPL)[3].prompt).toContain('RED-OUT');
+  });
+
+  it('the critic gets its open findings, and the closed ones so it does not reuse their ids', async () => {
+    const r = await run({ agents: { [CRITIC]: [ok(review(finding('C-1'), finding('C-2'))), ok(review(finding('C-2'))), ok(review())] } });
+    const [, second, third] = named(r.calls, CRITIC).map((c) => c.prompt);
+    for (const text of ['PLAN', '"C-1"', '"C-2"', '<skill devloop:security-privacy>']) expect(second).toContain(text);
+    expect(second).not.toContain('## Closed findings');
+    const [open, closed] = third.split('## Closed findings');
+    expect(open).toContain('"C-2"');
+    expect(open).not.toContain('"C-1"');
+    expect(closed).toContain('"C-1"');
+    expect(closed).toContain('fixed or withdrawn');
+  });
+
+  it('closed findings say who dismissed them: the owner or the judge', async () => {
+    const critic = await run({ agents: { [CRITIC]: stubborn('C-1', 'C-2') }, asks: ['d', 'r', 's'] });
+    expect(named(critic.calls, CRITIC)[3].prompt).toMatch(/"C-1",\s+"description": "desc C-1",\s+"closed": "dismissed by the owner"/);
+
+    const r = await run({
+      agents: {
+        [SEC]: [ok(review(finding('S-1'), finding('S-2'))), ok(review(finding('S-2'))), ok(review())],
+        [JUDGE]: () => ok(judgement(decision('S-1', 'dismissed', false), decision('S-2', 'upheld', true))),
+      },
+    });
+    expect(named(r.calls, SEC)[2].prompt).toContain('dismissed by the judge: reason S-1');
+  });
+});
+
+describe('profile and the switch to Opus', () => {
+  const start = (name: 'economy' | 'balanced' | 'max') => newState('PLAN', 'feat/x', { profile: name, agents: DEFAULTS.debate.profiles[name] });
+
+  it('every call carries the model and effort of its agent', async () => {
+    const r = await run({}, start('balanced'));
+    expect(named(r.calls, IMPL)[0]).toMatchObject({ model: 'sonnet', effort: 'high' });
+    expect(named(r.calls, SEC)[0]).toMatchObject({ model: 'opus', effort: 'xhigh' });
+    expect(named(r.calls, '/security-review')[0]).toMatchObject({ name: '/security-review', model: 'opus', effort: 'high' });
+  });
+
+  it('blocking findings after the second critic round switch the implementer until the end, and the report says so', async () => {
+    const r = await run({ agents: { [CRITIC]: [ok(review(finding('C-1'))), ok(review(finding('C-1'))), ok(review())] } }, start('balanced'));
+    // preflight, rounds 1 to 3, tools fix
+    expect(named(r.calls, IMPL).map((c) => c.model)).toEqual(['sonnet', 'sonnet', 'sonnet', 'opus', 'opus']);
+    expect(named(r.calls, IMPL)[3].effort).toBe('high');
+    expect(r.state.switched).toEqual({ round: 2, from: 'sonnet' });
+    expect(r.logs.some((l) => l.includes('switches from sonnet to opus'))).toBe(true);
+    expect(renderReport(r.state)).toContain('switched from sonnet to opus after critic round 2');
+    expect(DEFAULTS.debate.profiles.balanced.implementer.model).toBe('sonnet');
+  });
+
+  it('a red verify after round 2 counts as stuck; one bad round, a finding that does not block and an Opus implementer do not', async () => {
+    expect((await run({ verify: [false, false, true] }, start('economy'))).state.switched).toEqual({ round: 2, from: 'sonnet' });
+    expect((await run({ agents: { [CRITIC]: [ok(review(finding('C-1'))), ok(review(finding('C-2', false)))] } }, start('balanced'))).state.switched).toBeUndefined();
+    expect((await run({ agents: { [CRITIC]: stubborn('C-1') }, asks: ['s'] }, start('max'))).state.switched).toBeUndefined();
+  });
+});
+
+describe('usage limits', () => {
+  const HOUR = 3_600_000;
+  const at = (percent: number, rejected = false, resetsAt = Date.now() + HOUR) => ({ percent, rejected, resetsAt });
+
+  it('waits for the reset before a call from 90 % of the 5-hour limit, not below', async () => {
+    let fiveHour = at(90);
+    const r = await run({
+      limits: () => ({ fiveHour }),
+      agents: { [IMPL]: (i) => (i === 0 ? ((fiveHour = at(89)), ok(impl())) : ok(impl())) },
+    });
+    expect(r.waits).toHaveLength(1);
+    expect(r.events[0]).toBe('wait');
+    expect(r.waits[0].at).toBeGreaterThan(Date.now() + HOUR - 5000);
+    expect(r.waits[0].why).toContain('90%');
+    expect(r.state.phase).toBe('done');
+    expect(r.logs.at(-1)).toContain('5h limit 89%');
+  });
+
+  it('a limit in the middle of a call waits and continues the same session, without asking and without losing the cost', async () => {
+    let fiveHour = at(50);
+    const r = await run({
+      limits: () => ({ fiveHour }),
+      agents: {
+        [CRITIC]: (i) => {
+          if (i === 0) {
+            fiveHour = at(100, true);
+            return agentError("You've hit your 5-hour limit", { started: true, cost: 2, limit: true });
+          }
+          fiveHour = at(1);
+          return ok(review(), 3);
+        },
+      },
+    });
+    // The two implementer calls are not repeated.
+    expect(r.events.slice(0, 6)).toEqual([`call:${IMPL}`, `call:${IMPL}`, 'verify', `call:${CRITIC}`, 'wait', `call:${CRITIC}`]);
+    const [first, second] = named(r.calls, CRITIC);
+    expect(second).toMatchObject({ sessionId: first.sessionId, resume: true });
+    expect(second.prompt).toContain('Continue the task from where you stopped');
+    expect(second.prompt).not.toContain('PLAN');
+    expect(r.questions).toEqual([]);
+    expect(r.state.sessions['critic-implementation-1'].costUsd).toBe(3);
+    expect(r.state.phase).toBe('done');
+  });
+
+  it('a session the limit kept from starting gets the whole prompt again', async () => {
+    const r = await run({ agents: { [CRITIC]: [agentError("You've hit your 5-hour limit", { limit: true }), ok(review())] } });
+    const [first, second] = named(r.calls, CRITIC);
+    expect(second).toMatchObject({ prompt: first.prompt, resume: false });
+    // No known reset: tries again after a while.
+    expect(r.waits).toHaveLength(1);
+    expect(r.waits[0].why).toContain('reset time is unknown');
+  });
+
+  it('a slash command keeps its name after a limit, so --security-effort still applies', async () => {
+    const r = await run({ agents: { '/security-review': [agentError("You've hit your 5-hour limit", { started: true, limit: true }), ok(undefined, 0, 'SR')] } });
+    const [first, second] = named(r.calls, '/security-review');
+    expect(first.prompt).toBe('/security-review');
+    expect(second.prompt).toContain('Continue the task');
+  });
+
+  it('the weekly limit leaves the debate resumable at the same step', async () => {
+    let weekly = at(50);
+    const h = makeDeps({
+      limits: () => ({ weekly }),
+      agents: { [CRITIC]: () => ((weekly = at(100, true, new Date(2027, 0, 3, 9, 5).getTime())), agentError("You've hit your weekly limit", { started: true, cost: 1, limit: true })) },
+    });
+    const state = newState('PLAN', 'feat/x');
+    await expect(runDebate(state, PATHS, h.deps)).rejects.toThrow('it resets 2027-01-03 09:05');
+    const saved = h.saves.at(-1)!;
+    expect(saved).toMatchObject({ phase: 'implementation', round: 1 });
+    expect(saved.stopReason).toBeUndefined();
+    const again = await run({}, saved);
+    expect(again.calls[0]).toMatchObject({ key: CRITIC, resume: true });
+    expect(again.state.phase).toBe('done');
+  });
+
+  it('a weekly limit without a known date leaves too, with the text of the error', async () => {
+    const h = makeDeps({ agents: { [CRITIC]: [agentError("You've hit your weekly limit", { limit: true })] } });
+    await expect(runDebate(newState('PLAN', 'feat/x'), PATHS, h.deps)).rejects.toThrow(Pause);
+    expect(h.waits).toEqual([]);
+  });
+
+  it('near the weekly limit it asks once whether to use the rest', async () => {
+    const weekly = at(92);
+    const r = await run({ limits: () => ({ weekly }), asks: ['y'] });
+    expect(r.questions).toHaveLength(1);
+    expect(r.questions[0].question).toContain('92%');
+    expect(r.state.phase).toBe('done');
+    await expect(run({ limits: () => ({ weekly }), asks: ['n'] })).rejects.toThrow(Pause);
+  });
+
+  it('the commit message is a small step: 95 % does not hold it', async () => {
+    const h = makeDeps({ limits: () => ({ fiveHour: at(95), weekly: at(95) }), agents: { [IMPL]: [ok({ message: 'feat(a): b', questions: [] })] } });
+    await commitMessage({ ...newState('PLAN', 'feat/x'), phase: 'done' }, h.deps);
+    expect(h.events).toEqual([`call:${IMPL}`]);
+  });
+});
+
+describe('call log for devloop stats', () => {
+  const stats = { ms: 60_000, effort: 'high', tokens: { input: 1000, cacheRead: 50_000, cacheWrite: 9000, output: 2000 }, context: { 'npm test': { calls: 2, chars: 40_000 }, Read: { calls: 1, chars: 4000 } } };
+
+  // The CLI reports the total of the session so far.
+  const total = (n: number) => ({ ...stats, tokens: { input: 1000 * n, cacheRead: 50_000 * n, cacheWrite: 9000 * n, output: 2000 * n } });
+
+  it('records every run with its own share of the session total, failed runs too', async () => {
+    const failed = agentError('late', { started: true, cost: 2 });
+    failed.run = stats;
+    const r = await run({
+      agents: { [IMPL]: [{ ...ok(impl(), 1), run: stats }, { ...ok(impl(), 4), run: total(2) }, ok(impl())], [CRITIC]: [failed, { ...ok(review(finding('C-9', false)), 3), run: total(2) }] },
+      asks: ['r'],
+    });
+    expect(r.state.calls.map((c) => [c.name, c.phase, c.round, c.model, c.costUsd])).toEqual([
+      [IMPL, 'implementation', 1, 'opus', 1], [IMPL, 'implementation', 1, 'opus', 3],
+      [CRITIC, 'implementation', 1, 'opus', 2], [CRITIC, 'implementation', 1, 'opus', 1],
+    ]);
+
+    const text = renderStats(r.state);
+    expect(text).toMatch(/^implementer +opus high +2 +2m 0s +\$4\.00 +20k +100k +4k$/m);
+    expect(text).toMatch(/^Total +4 +4m 0s +\$7\.00/m);
+    expect(text).toMatch(/^npm test +8 +40k$/m);
+    expect(text.indexOf('npm test')).toBeLessThan(text.indexOf('Read'));
+    expect(text).toContain('Findings over all rounds: 1, blocking 0.');
+    expect(text).toContain('Implementation 1, Review 1');
+  });
+
+  it('works before the first call', () => {
+    expect(renderStats(newState('PLAN', 'feat/x'))).toContain('Nothing yet.');
   });
 });

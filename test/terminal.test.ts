@@ -61,4 +61,29 @@ describe('terminal', () => {
     expect(await stop).toBeNull();
     t.close();
   });
+
+  it('a wait says until when, ends on the clock and gives the status back to the step', async () => {
+    const { t, type, out } = setup();
+    t.log('[22%] critic');
+    const wait = t.waitUntil(Date.now() + 40, 'The 5-hour usage limit is at 93%');
+    await type('');
+    await wait;
+    expect(out()).toMatch(/The 5-hour usage limit is at 93%\. Waiting until \d\d:\d\d/);
+    expect(out()).toMatch(/No question is waiting\. The 5-hour usage limit/);
+    await type('');
+    await new Promise((r) => setTimeout(r, 5));
+    expect(out()).toContain('No question is waiting. [22%] critic.');
+    t.close();
+  });
+
+  it('agent activity does not replace the status', async () => {
+    const { t, type, out } = setup();
+    t.log('[22%] critic');
+    t.activity('critic: Read a.ts');
+    await type('');
+    await new Promise((r) => setTimeout(r, 5));
+    expect(out()).toContain('  critic: Read a.ts\n');
+    expect(out()).toContain('No question is waiting. [22%] critic.');
+    t.close();
+  });
 });
