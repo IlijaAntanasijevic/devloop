@@ -45,10 +45,10 @@ export function cliArgs(req: AgentCall, o: CliOptions): string[] {
     args.push('--tools', TOOLS.command.join(','), '--permission-mode', 'dontAsk', '--allowedTools', ...COMMAND_ALLOW);
   } else {
     args.push('--agent', `${PLUGIN}:${req.agent}`);
-    if (req.agent === 'implementer') {
+    if (req.agent === 'implementer' && !req.readOnly) {
       args.push('--tools', TOOLS.implementer.join(','), '--permission-mode', 'acceptEdits', '--allowedTools', 'Bash', '--disallowedTools', ...IMPLEMENTER_DENY);
     } else {
-      // The same tools as in the agent's frontmatter; nothing else is approved.
+      // The same tools as in the agent's frontmatter, and the implementer before the debate; nothing else is approved.
       args.push('--tools', READ.join(','), '--permission-mode', 'dontAsk');
     }
   }

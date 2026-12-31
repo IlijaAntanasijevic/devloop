@@ -38,17 +38,20 @@ export function renderStats(s: State): string {
   const cells = (r: Row) => [String(r.calls), time(r.ms), `$${r.cost.toFixed(2)}`, k(r.fresh), k(r.cached), k(r.output)];
   const verifies = s.rounds.flatMap((r) => (r.verify ? [r.verify.ms ?? 0] : []));
   const findings = s.rounds.flatMap((r) => [r.critic, r.security, r.arch].flatMap((x) => x?.findings ?? []));
-  const rounds = (['implementation', 'review', 'tools'] as const).map((p) => `${PHASE[p]} ${s.rounds.filter((r) => r.phase === p).length}`);
+  const rounds = (['implementation', 'review', 'tools', 'late'] as const).filter((p) => p !== 'late' || s.late).map((p) => `${PHASE[p]} ${s.rounds.filter((r) => r.phase === p).length}`);
   const top = Object.entries(context).sort(([, a], [, b]) => b.chars - a.chars).slice(0, TOP_COMMANDS);
+  const asked = s.answers.length;
   return [
-    `${s.branch}: ${PHASE[s.phase]}, profile ${s.profile}, $${totalCost(s).toFixed(2)} (estimate at API prices)`,
+    `${s.planning ? `Plan of ${s.branch}` : s.branch}: ${PHASE[s.phase]}, ${s.planning ? 'model' : 'profile'} ${s.profile}, $${totalCost(s).toFixed(2)} (estimate at API prices)`,
     ...(s.switched ? [`The implementer switched from ${s.switched.from} to opus after round ${s.switched.round}.`] : []),
-    `Rounds: ${rounds.join(', ')}. Findings over all rounds: ${findings.length}, blocking ${findings.filter((f) => f.blocking).length}.`,
+    // Counted, to see whether asking everything before the debate works.
+    `Questions ${s.planning ? 'before' : 'in'} the debate: ${asked}, postponed ${s.answers.filter((a) => a.postponed).length}.`,
+    ...(s.planning ? [] : [`Rounds: ${rounds.join(', ')}. Findings over all rounds: ${findings.length}, blocking ${findings.filter((f) => f.blocking).length}.`]),
     '',
     table([
       ['Agent', 'Model', 'Calls', 'Time', 'Cost', 'New tokens', 'Cached', 'Output'],
       ...[...rows].map(([key, r]) => [...key.split('\t'), ...cells(r)]),
-      ['verify', '', String(verifies.length), time(verifies.reduce((a, b) => a + b, 0)), '', '', '', ''],
+      ...(s.planning ? [] : [['verify', '', String(verifies.length), time(verifies.reduce((a, b) => a + b, 0)), '', '', '', '']]),
       ['Total', '', ...cells(total)],
     ]),
     '',

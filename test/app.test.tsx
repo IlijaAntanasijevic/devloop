@@ -8,12 +8,14 @@ import { DEFAULTS } from '../checks/config.mjs';
 import { runDebate } from '../debate/loop.ts';
 import { renderReport } from '../debate/report.ts';
 import { Pause } from '../debate/types.ts';
-import type { Outcome, Project, Ui } from '../debate/main.ts';
+import type { Outcome, Project, Ui } from '../debate/project.ts';
 import type { Deps, State } from '../debate/types.ts';
 import { App } from '../terminal/app.tsx';
+import type { AppProps } from '../terminal/app.tsx';
 import { toState } from '../terminal/setup.ts';
 import type { Choice, Context } from '../terminal/setup.ts';
-import { finding, impl, makeDeps, ok, question, review } from './harness.ts';
+import type { OpenQuestion } from '../plan/questions.ts';
+import { blocks, impl, makeDeps, ok, question, review, waits } from './harness.ts';
 
 afterEach(cleanup);
 
@@ -23,19 +25,21 @@ const KEY = { up: '\x1b[A', down: '\x1b[B', right: '\x1b[C', left: '\x1b[D', ent
 
 function context(o: Partial<Project> = {}, flags = {}): Context {
   const root = mkdtempSync(join(tmpdir(), 'app-'));
-  const project: Project = { root, cfg: { ...DEFAULTS, verify: 'true' }, branch: 'feat/invoices', dir: join(root, '.debate/feat/invoices'), problem: null, ...o };
+  const project: Project = { root, cfg: { ...DEFAULTS, verify: 'true' }, branch: 'feat/invoices', dir: join(root, '.debate/feat/invoices'), problem: null, open: [], unfinished: [], roadmap: [], ...o };
   return { project, flags, plans: [{ path: 'docs/plans/feat/invoices.md', text: PLAN }, { path: 'docs/plans/old.md', text: PLAN }] };
 }
 
+const never = () => new Promise<never>(() => {});
 type Start = (context: Context, choice: Choice, ui: Ui) => Promise<Outcome>;
-function open(o: { context?: Context; plan?: string; start?: Start; columns?: number; rows?: number } = {}) {
+type Jobs = Partial<Pick<AppProps, 'startPlan' | 'startAnswer' | 'setLater'>>;
+function open(o: { context?: Context; plan?: string; start?: Start; columns?: number; rows?: number } & Jobs = {}) {
   const first = o.context ?? context();
   const starts: Choice[] = [];
   const app = render(
     <App first={first} plan={o.plan} load={async () => first} start={(c, choice, ui) => {
       starts.push(choice);
       return o.start?.(c, choice, ui) ?? new Promise(() => {});
-    }} />,
+    }} startPlan={o.startPlan ?? never} startAnswer={o.startAnswer ?? never} setLater={o.setLater ?? never} />,
   );
   const size = (columns: number, rows: number) => {
     Object.defineProperty(app.stdout, 'columns', { value: columns, configurable: true });
@@ -53,6 +57,10 @@ function open(o: { context?: Context; plan?: string; start?: Start; columns?: nu
   return { ...app, press, size, starts, screen: () => app.lastFrame()! };
 }
 
+const entry = (o: Partial<OpenQuestion> = {}): OpenQuestion => ({
+  id: 'Q-1', question: 'Limit?', options: question('').options, branch: 'feat/invoices', blocks: false, why: '', sensitive: '', now: 'ten', files: undefined, answer: '', ...o,
+});
+
 // A real loop over fake agents, so the screen gets the calls in their real order.
 const debate = (fake: ReturnType<typeof makeDeps>, wrap: (d: Deps) => Deps = (d) => d): Start => async (c, choice, ui) => {
   const state = toState(c, choice, '/plug');
@@ -65,12 +73,12 @@ const debate = (fake: ReturnType<typeof makeDeps>, wrap: (d: Deps) => Deps = (d)
     const s = await runDebate(state, ['src/a.ts'], deps);
     save(s);
     c.project.saved = s;
-    return { code: s.phase === 'done' ? 0 : 2, text: `Outcome: ${s.phase}` };
+    return { code: s.phase === 'done' ? 0 : 2, report: true, text: `Outcome: ${s.phase}` };
   } catch (e) {
     if (!(e instanceof Pause)) throw e;
     save(state);
     c.project.saved = structuredClone(state);
-    return { code: 2, text: `Paused: ${e.message}.` };
+    return { code: 2, report: true, text: `Paused: ${e.message}.` };
   }
 };
 
@@ -95,7 +103,7 @@ describe('home', () => {
     await a.press();
     expect(a.screen()).toContain('› New debate');
     expect(a.screen()).not.toContain('Resume');
-    await a.press(KEY.down, KEY.down, KEY.enter);
+    await a.press(KEY.down, KEY.down, KEY.down, KEY.enter);
     expect(a.screen()).toContain('devloop  config');
     expect(a.screen()).toContain('mainBranch: main');
     await a.press(KEY.esc, '?');
@@ -109,7 +117,94 @@ describe('home', () => {
     await a.press();
     expect(a.screen()).toContain('! No verify command; run /devloop:init.');
     expect(a.screen()).not.toContain('New debate');
-    expect(a.screen()).toContain('› Memory');
+    expect(a.screen()).toContain('› New plan');
+  });
+});
+
+describe('planning', () => {
+  const roadmap = [{ name: 'Phase 1', text: '', branches: ['feat/invoice-list', 'feat/invoice-export'] }];
+
+  it('starts for a branch of the roadmap, or all of its phase; a ready plan opens the settings of its debate', async () => {
+    const jobs: unknown[] = [];
+    const a = open({ context: context({ roadmap }), startPlan: async (_c, job) => (jobs.push(job), { code: 0, text: 'ready', plan: 'docs/plans/old.md' }) });
+    await a.press(KEY.down, KEY.enter);
+    expect(a.screen()).toMatch(/plan +‹feat\/invoice-list›/);
+    expect(a.screen()).toContain('Phase 1: 2 branches, 2 without a plan.');
+    await a.press(KEY.down, KEY.right, KEY.down, KEY.tab, KEY.left);
+    expect(a.screen()).toMatch(/how many +all 2 branches of the phase/);
+    expect(a.screen()).toMatch(/model and effort +opus +‹medium›/);
+    await a.press(KEY.enter);
+    expect(jobs).toEqual([]);
+    await a.press(KEY.enter);
+    expect(jobs).toEqual([{ phase: roadmap[0], branches: ['feat/invoice-list', 'feat/invoice-export'], agent: { model: 'opus', effort: 'medium' } }]);
+    expect(a.screen()).toContain('Start the debate');
+    expect(a.screen()).toContain('docs/plans/old.md');
+  });
+
+  it('works on the main branch and without a roadmap: only a task you describe', async () => {
+    const jobs: unknown[] = [];
+    const a = open({ context: context({ branch: 'main', problem: 'not on main' }), startPlan: async (_c, job) => (jobs.push(job), { code: 2, text: 'Paused: x.' }) });
+    await a.press(KEY.enter);
+    expect(a.screen()).toContain('a task you describe');
+    expect(a.screen()).toContain('ROADMAP.md names no branches');
+    await a.press(KEY.enter, KEY.enter);
+    expect(jobs).toMatchObject([{ branches: [] }]);
+    // Not a debate, so no report under it.
+    expect(a.screen()).toContain('Paused: x.');
+    expect(a.screen()).not.toContain('No debate on this branch yet.');
+  });
+
+  it('an unfinished plan is on the first screen and goes on by its branch', async () => {
+    const jobs: unknown[] = [];
+    const a = open({ context: context({ unfinished: [{ branch: 'feat/invoice-list', detail: 'waits for your answer: Q-1' }] }), startPlan: (_c, job) => (jobs.push(job), never()) });
+    await a.press(KEY.down);
+    expect(a.screen()).toContain('› Continue the plan feat/invoice-list  waits for your answer: Q-1');
+    await a.press(KEY.enter);
+    expect(jobs).toEqual(['feat/invoice-list']);
+  });
+
+  it('a whole text is read, then accepted or changed in your own words', async () => {
+    const answers: unknown[] = [];
+    const a = open({ startPlan: async (_c, _job, ui) => {
+      for (let i = 0; i < 2; i++) answers.push(await ui.confirm('Plan of feat/x', '## Rules\n\n- one per month'));
+      return { code: 0, text: 'ok' };
+    } });
+    await a.press(KEY.down, KEY.enter, KEY.enter, KEY.enter);
+    expect(a.screen()).toMatch(/Plan of feat\/x[\s\S]*Rules[\s\S]*- one per month[\s\S]*\[y\] accept/);
+    await a.press('c', KEY.enter, 'two per month', KEY.enter, 'y', KEY.enter);
+    expect(answers).toEqual(['two per month', true]);
+  });
+});
+
+describe('open questions', () => {
+  it('a list with what holds for now; enter answers one', async () => {
+    const ids: string[] = [];
+    const all = [entry(), entry({ id: 'Q-2', question: 'Who?', sensitive: 'access' }), entry({ id: 'Q-3', question: 'Done?', answer: 'yes' })];
+    const a = open({ context: context({ open: all }), startAnswer: async (_c, id) => (ids.push(id), { code: 0, text: 'Q-2 is closed' }) });
+    await a.press(KEY.down, KEY.down);
+    expect(a.screen()).toContain('› Open questions (3)  1 answered in the file');
+    await a.press(KEY.enter, KEY.down);
+    expect(a.screen()).toContain('Q-1 Limit?  feat/invoices, for now: ten');
+    expect(a.screen()).toContain('› Q-2 Who?  feat/invoices, needed before the merge (access)');
+    await a.press(KEY.enter);
+    expect(ids).toEqual(['Q-2']);
+    expect(a.screen()).toContain('Q-2 is closed');
+  });
+
+  it('a plan with a blocking question does not start', async () => {
+    const a = open({ context: context({ open: [entry({ blocks: true, now: 'nothing, the plan waits' })] }), plan: 'docs/plans/feat/invoices.md' });
+    await a.press(KEY.enter, KEY.enter, KEY.enter);
+    expect(a.starts).toEqual([]);
+    expect(a.screen()).toContain('cannot start before you answer Q-1 (Limit?)');
+  });
+
+  it('l on the config screen changes what answering later does', async () => {
+    const ways: string[] = [];
+    const a = open({ setLater: (_c, way) => void ways.push(way) });
+    await a.press(KEY.down, KEY.down, KEY.down, KEY.enter);
+    expect(a.screen()).toContain('A question you answer later: asks every time how to go on.');
+    await a.press('l');
+    expect(ways).toEqual(['recommendation']);
   });
 });
 
@@ -157,6 +252,36 @@ describe('run', () => {
     await a.press(KEY.end);
     expect(a.screen()).toContain('Implementation · 1 · implementer · Q1? · B: option b');
     expect(a.screen()).toContain('Implementation · 1 · implementer · Q2? · pvxs');
+  });
+
+  it('a question says whether it blocks and is sensitive; a asks back, l answers later', async () => {
+    const q = waits('Who sees it?', { why: 'the list works without it', sensitive: 'access', strictest: 'nobody' });
+    const fake = makeDeps({ agents: { implementer: (i) => ok(i === 0 ? { questions: [q, blocks('Base?')] } : i === 1 ? { answer: 'Because of the law.' } : impl()) } });
+    const a = open({ plan: 'docs/plans/old.md', start: debate(fake) });
+    await a.press(...begin);
+    expect(a.screen()).toContain('Does not block: the list works without it. Sensitive: access. Until you answer: nobody.');
+    await a.press('a', KEY.enter, 'why?', KEY.enter);
+    expect(a.screen()).toMatch(/question 1 of 2[\s\S]*You: why\?\n[\s\S]*implementer: Because of the law\./);
+    await a.press('l', KEY.enter);
+    expect(fake.list.size).toBe(1);
+    expect(a.screen()).toContain('Blocks: all depends on it.');
+    // The only one left: later saves and stops.
+    await a.press('l', KEY.enter);
+    expect(a.screen()).toContain('Paused: a question that blocks the work waits for your answer (Q-2).');
+  });
+
+  it('w: the first time it asks how the work goes on, and questions that can wait do not stop it', async () => {
+    const critic = hold('critic');
+    const fake = makeDeps({ agents: { critic: (i) => ok(i === 0 ? { ...review(), questions: [waits('Later?')] } : review()) } });
+    const a = open({ plan: 'docs/plans/old.md', start: debate(fake, critic.wrap) });
+    await a.press(...begin, 'w');
+    expect(a.screen()).toContain('How does the work go on without an answer?');
+    await a.press('o', KEY.enter);
+    expect(a.screen()).toContain('you are away  [w] back');
+    await critic.release();
+    await tick();
+    expect(a.screen()).toContain('Outcome: done');
+    expect([...fake.list.values()].map((x) => x.way)).toEqual(['leave-out']);
   });
 
   it('stop on a question ends the debate; only a new one is offered after it', async () => {

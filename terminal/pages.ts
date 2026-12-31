@@ -4,7 +4,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { CONFIG_FILE } from '../checks/config.mjs';
 import { clean } from '../debate/events.ts';
-import type { Project } from '../debate/main.ts';
+import type { Project } from '../debate/project.ts';
+import type { Way } from '../debate/types.ts';
 
 export type TextLine = { text: string; bold?: boolean };
 
@@ -59,6 +60,9 @@ export function memoryText(p: Project, home = homedir()): string {
   ].join('\n');
 }
 
+// What `later` does in this project.
+const WAY_TEXT: Record<Way | '', string> = { '': 'asks every time how to go on', recommendation: 'goes on by the recommendation', 'leave-out': 'leaves that part out' };
+
 export function configText(p: Project): string {
   const flat = (v: unknown, path = ''): [string, string][] =>
     v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -68,7 +72,8 @@ export function configText(p: Project): string {
   const rows = flat(p.cfg);
   const list = (of: [string, string][]) => (of.length ? of.map(([k, v]) => `${k}: ${v || 'none'}`).join('\n') : 'Nothing.');
   return [
-    `To change a value, run /devloop:init in a Claude session of this project, or edit ${CONFIG_FILE}.`,
+    `A question you answer later: ${WAY_TEXT[p.cfg.questions.later as keyof typeof WAY_TEXT] ?? WAY_TEXT['']}. l changes it.`,
+    `To change another value, run /devloop:init in a Claude session of this project, or edit ${CONFIG_FILE}.`,
     `\n## Set by this project\n\n${list(rows.filter(([k]) => own.has(k)))}`,
     `\n## Defaults\n\n${list(rows.filter(([k]) => !own.has(k)))}`,
   ].join('\n');
@@ -80,7 +85,21 @@ Everywhere: arrows move, enter confirms, esc goes back, ? opens this help, ctrl+
 Long text: arrows, page up, page down, home and end scroll.
 Before a run: left and right change a value, tab moves between model and effort.
 During a run: p pauses after the current step, v shows everything the agent does.
+w tells devloop that you go away: questions that can wait go on the list instead of stopping the work.
 A question: arrows, or its number or letter, pick an answer; enter sends it; page up and page down scroll it.
+a asks the agent back when a question is not clear; it answers and the question stays open. l answers later.
+On the config screen l changes what "answer later" does in this project.
+
+## Planning a branch
+
+New plan takes the next branch of the roadmap that has no plan, or a task you describe. The planner writes a draft, the implementer and the critic go through it and ask everything that would stop them, and you accept the plan or write what to change. Your answers are in its section Decisions.
+A plan written earlier is compared with the code before its debate, if something changed.
+
+## Questions you answer later
+
+They are in docs/QUESTIONS.md. For now the recommendation holds, or that part is left out. For access, personal data, payments and deleting data the strictest variant holds, and they need an answer before the merge.
+A question that blocks needs a final answer: without it a plan stays unfinished and a debate pauses.
+Answer under Open questions on the first screen, or in the file. If the answer changes what was built, devloop shows what changes and runs a short debate.
 
 ## How a debate runs
 

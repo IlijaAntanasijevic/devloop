@@ -4,21 +4,27 @@ import { join } from 'node:path';
 import { EFFORT_LEVELS } from '../debate/args.ts';
 import type { Effort } from '../debate/args.ts';
 import { totalCost } from '../debate/loop.ts';
-import { freshState } from '../debate/main.ts';
-import type { Project } from '../debate/main.ts';
+import { freshState } from '../debate/project.ts';
+import type { Project } from '../debate/project.ts';
 import { riskyTopics } from '../debate/profile.ts';
 import { PHASE } from '../debate/types.ts';
-import type { Profile, State } from '../debate/types.ts';
+import type { AgentConfig, Profile, State, Way } from '../debate/types.ts';
+import { hasPlan, planBranchOf } from '../plan/run.ts';
+import type { PlanJob } from '../plan/run.ts';
+import { planWaits } from '../plan/questions.ts';
 
 export type Plan = { path: string; text: string };
 export type Flags = { profile?: string; effort?: Effort; securityEffort?: Effort };
 export type Context = { project: Project; plans: Plan[]; flags: Flags };
-export type Choice = { resume: boolean; plan: string; profile: string; agents: Profile; budgetStepUsd: number; keepAwake: boolean };
+export type Choice = { resume: boolean; plan: string; profile: string; agents: Profile; budgetStepUsd: number; keepAwake: boolean; away: Way | '' };
 
 const AGENTS = ['implementer', 'critic', 'reviewer-security', 'reviewer-arch', 'judge', 'command'] as const;
 type Agent = (typeof AGENTS)[number];
-export type Field = 'debate' | 'plan' | 'profile' | `${Agent}.model` | `${Agent}.effort` | 'budget' | 'awake' | 'start';
-export type Line = { label: string; fields: { field: Field; value: string; fixed?: boolean }[] };
+export type Field = 'debate' | 'plan' | 'profile' | `${Agent}.model` | `${Agent}.effort` | 'budget' | 'awake' | 'away' | 'start';
+export type Line<F extends string = Field> = { label: string; fields: { field: F; value: string; fixed?: boolean }[] };
+
+const AWAY: (Way | '')[] = ['', 'recommendation', 'leave-out'];
+export const WAY_TEXT: Record<Way | '', string> = { '': 'wait for me', recommendation: 'go on by the recommendation', 'leave-out': 'leave that part out' };
 
 const CHANGED = ', changed';
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -30,11 +36,12 @@ export const resumable = (p: Project) => (p.saved && p.saved.phase !== 'stopped'
 export const savedText = (s: State) => `${PHASE[s.phase]}, round ${s.round}, $${totalCost(s).toFixed(2)}`;
 
 // The last choice in this project, next to the debates and out of git. A plan belongs to its branch.
-type Remembered = Omit<Choice, 'resume' | 'agents'> & { branch: string; agents?: Profile };
+type Remembered = Omit<Choice, 'resume' | 'agents' | 'away'> & { branch: string; agents?: Profile };
 const memoryPath = (p: Project) => join(p.root, p.cfg.debate.dir, 'setup.json');
 
 export function remember(c: Context, x: Choice) {
-  const { resume: _, agents, ...rest } = x;
+  // Being away counts for one run only.
+  const { resume: _, away: __, agents, ...rest } = x;
   // The table is kept only if the owner changed it, so a profile changed in the config still counts.
   const own: Remembered = { ...rest, branch: c.project.branch, ...(same(agents, profilesOf(c)[x.profile]) ? {} : { agents }) };
   mkdirSync(join(c.project.root, c.project.cfg.debate.dir), { recursive: true });
@@ -64,6 +71,7 @@ export function firstChoice(c: Context, resume = resumable(c.project) !== undefi
     agents: structuredClone((!c.flags.profile && last.agents) || profilesOf(c)[profile]),
     budgetStepUsd: last.budgetStepUsd ?? cfg.debate.budgetStepUsd,
     keepAwake: last.keepAwake ?? cfg.debate.keepAwake,
+    away: '',
   };
   if (!resume || !saved) return choice;
   const base = saved.profile.replace(CHANGED, '');
@@ -94,26 +102,39 @@ export function lines(c: Context, x: Choice): Line[] {
     ...AGENTS.map(agent),
     { label: 'ask about cost every', fields: [{ field: 'budget', value: `$${x.budgetStepUsd}` }] },
     { label: 'keep the computer awake', fields: [{ field: 'awake', value: x.keepAwake ? 'yes' : 'no' }] },
+    { label: 'questions that can wait', fields: [{ field: 'away', value: WAY_TEXT[x.away] }] },
     { label: '', fields: [{ field: 'start', value: x.resume ? 'Resume the debate' : 'Start the debate' }] },
   ];
 }
 
 const BUDGET_STEP = 5;
+// The CLI's aliases, and what the project's own profiles use.
+const models = (c: Context, now: string) => [...new Set(['haiku', 'sonnet', 'opus', 'fable', ...Object.values(profilesOf(c)).flatMap((p) => Object.values(p).map((a) => a.model)), now])];
+
+// Open questions of the plan's branch, or on the same paths.
+function touching(c: Context, x: Choice) {
+  const plan = c.plans.find((p) => p.path === x.plan);
+  const branches = [c.project.branch, planBranchOf(x.resume ? (c.project.saved?.planPath ?? '') : x.plan)];
+  const text = x.resume ? c.project.saved!.plan : (plan?.text ?? '');
+  return c.project.open.filter((e) => branches.includes(e.branch) || e.files?.some((f) => text.includes(f)));
+}
+
+// A plan with a blocking question cannot start; a saved debate comes back to its question.
+export const waitsFor = (c: Context, x: Choice) => (x.resume ? [] : touching(c, x).filter((e) => e.blocks && [c.project.branch, planBranchOf(x.plan)].includes(e.branch) && (planWaits(e) || !e.answer)));
 
 export function change(c: Context, x: Choice, field: Field, by: 1 | -1): Choice {
   if (field === 'start' || lines(c, x).some((l) => l.fields.some((f) => f.field === field && f.fixed))) return x;
-  if (field === 'debate') return { ...firstChoice(c, !x.resume), plan: x.plan, keepAwake: x.keepAwake };
+  if (field === 'debate') return { ...firstChoice(c, !x.resume), plan: x.plan, keepAwake: x.keepAwake, away: x.away };
   if (field === 'plan') return { ...x, plan: next(c.plans.map((p) => p.path), x.plan, by) ?? '' };
   if (field === 'profile') {
     const profile = next(Object.keys(profilesOf(c)), x.profile, by);
     return { ...x, profile, agents: structuredClone(profilesOf(c)[profile]) };
   }
   if (field === 'budget') return { ...x, budgetStepUsd: Math.max(BUDGET_STEP, x.budgetStepUsd + by * BUDGET_STEP) };
+  if (field === 'away') return { ...x, away: next(AWAY, x.away, by) };
   if (field === 'awake') return { ...x, keepAwake: !x.keepAwake };
   const [agent, key] = field.split('.') as [Agent, 'model' | 'effort'];
-  // The CLI's aliases, and what the project's own profiles use.
-  const models = [...new Set(['haiku', 'sonnet', 'opus', 'fable', ...Object.values(profilesOf(c)).flatMap((p) => Object.values(p).map((a) => a.model)), x.agents[agent].model])];
-  const value = next<string>(key === 'model' ? models : EFFORT_LEVELS, x.agents[agent][key], by);
+  const value = next<string>(key === 'model' ? models(c, x.agents[agent].model) : EFFORT_LEVELS, x.agents[agent][key], by);
   return { ...x, agents: { ...x.agents, [agent]: { ...x.agents[agent], [key]: value } } };
 }
 
@@ -121,7 +142,11 @@ export function change(c: Context, x: Choice, field: Field, by: 1 | -1): Choice 
 export function hints(c: Context, x: Choice): string[] {
   const plan = x.resume ? '' : (c.plans.find((p) => p.path === x.plan)?.text ?? '');
   const risky = riskyTopics(plan);
+  const waits = waitsFor(c, x);
+  const others = touching(c, x).filter((e) => !waits.includes(e));
   return [
+    ...(waits.length ? [`The debate cannot start before you answer ${waits.map((e) => `${e.id} (${e.question})`).join(', ')}.`] : []),
+    ...(others.length ? [`Open questions on this branch or its files: ${others.map((e) => `${e.id} ${e.question} For now: ${e.now}`).join('; ')}`] : []),
     ...(risky.length && x.profile !== 'max' ? [`The plan touches ${risky.join(', ')}. The max profile is suggested for that.`] : []),
     ...(!x.resume && !x.plan ? [`No markdown file here has the sections ${c.project.cfg.plan.sections.join(', ')}. For a plan elsewhere: devloop debate <plan.md>`] : []),
     ...(c.flags.effort ? [`Effort ${c.flags.effort} for every agent comes from --effort.`] : []),
@@ -146,3 +171,47 @@ export function toState(c: Context, x: Choice, pluginRoot: string): State {
   }
   return state;
 }
+
+// New plan: what to plan, how many branches at once and with which model. `what` is a branch of the roadmap, or empty for the owner's own task.
+export type PlanChoice = { what: string; all: boolean } & AgentConfig;
+export type PlanField = 'what' | 'all' | 'model' | 'effort' | 'start';
+
+const isFree = (c: Context, branch: string) => !hasPlan(c.project.root, branch) && !c.project.unfinished.some((x) => x.branch === branch);
+// Branches of the roadmap without a plan, in its order.
+const free = (c: Context) => c.project.roadmap.flatMap((p) => p.branches).filter((b) => isFree(c, b));
+const phaseOf = (c: Context, branch: string) => c.project.roadmap.find((p) => p.branches.includes(branch));
+const together = (c: Context, x: PlanChoice) => phaseOf(c, x.what)?.branches.filter((b) => isFree(c, b)) ?? [];
+
+export const firstPlan = (c: Context): PlanChoice => ({ what: free(c)[0] ?? '', all: false, model: c.project.cfg.plan.model, effort: c.project.cfg.plan.effort });
+
+export function planLines(c: Context, x: PlanChoice): Line<PlanField>[] {
+  const n = together(c, x).length;
+  return [
+    { label: 'plan', fields: [{ field: 'what', value: x.what || 'a task you describe', fixed: !free(c).length }] },
+    ...(n > 1 ? [{ label: 'how many', fields: [{ field: 'all' as const, value: x.all ? `all ${n} branches of the phase` : 'this branch' }] }] : []),
+    { label: 'model and effort', fields: [{ field: 'model', value: x.model }, { field: 'effort', value: x.effort }] },
+    { label: '', fields: [{ field: 'start', value: 'Start planning' }] },
+  ];
+}
+
+export function changePlan(c: Context, x: PlanChoice, field: PlanField, by: 1 | -1): PlanChoice {
+  if (field === 'what') return { ...x, what: next([...free(c), ''], x.what, by), all: false };
+  if (field === 'all') return { ...x, all: !x.all };
+  if (field === 'model') return { ...x, model: next(models(c, x.model), x.model, by) };
+  if (field === 'effort') return { ...x, effort: next<string>(EFFORT_LEVELS, x.effort, by) };
+  return x;
+}
+
+export function planHints(c: Context, x: PlanChoice): string[] {
+  const phase = phaseOf(c, x.what);
+  const { open, roadmap, cfg } = c.project;
+  const near = open.filter((e) => (x.what ? e.branch === x.what || phase?.branches.includes(e.branch) : true));
+  return [
+    ...(phase ? [`${phase.name}: ${phase.branches.length} branches, ${phase.branches.filter((b) => isFree(c, b)).length} without a plan.`] : []),
+    ...(phase && phase.branches.every((b) => isFree(c, b)) ? ['The first plan of this phase, so what all its branches share is asked first.'] : []),
+    ...(roadmap.length ? [] : [`${cfg.docs.roadmap} names no branches: a phase is a "## " heading, a branch is its name in backticks at the start of a table row or list item.`]),
+    ...(near.length ? [`Open questions: ${near.map((e) => `${e.id} ${e.question}`).join('; ')}`] : []),
+  ];
+}
+
+export const planJob = (c: Context, x: PlanChoice): PlanJob => ({ phase: phaseOf(c, x.what), branches: x.what ? (x.all ? together(c, x) : [x.what]) : [], agent: { model: x.model, effort: x.effort } });

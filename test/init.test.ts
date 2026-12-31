@@ -60,6 +60,11 @@ describe('validate', () => {
   });
 });
 
+it('questions.later takes only the known ways', () => {
+  expect(() => validate({ questions: { later: 'leave-out' } })).not.toThrow();
+  expect(() => validate({ questions: { later: 'sometimes' } })).toThrow('questions.later');
+});
+
 describe('mergeConfig', () => {
   it('writes only the values the project set', () => {
     const dir = tempDir();

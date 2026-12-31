@@ -1,0 +1,198 @@
+// The project a command runs in, and what the agents need from it: git, the config, the saved states and the lists in docs/.
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { globSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+import { CONFIG_FILE, loadConfig } from '../checks/config.mjs';
+import { mergeConfig } from '../init/init.mjs';
+import { addQuestion, closeQuestion, nowText, openQuestions, planWaits } from '../plan/questions.ts';
+import type { OpenQuestion } from '../plan/questions.ts';
+import { parseRoadmap } from '../plan/roadmap.ts';
+import type { RoadmapPhase } from '../plan/roadmap.ts';
+import type { Effort } from './args.ts';
+import { keepAwake } from './awake.ts';
+import { callClaude } from './claude.ts';
+import { branchBase, changedPaths, workingDiff } from './diff.ts';
+import type { Listener } from './events.ts';
+import { limitsFromText, readLimits } from './limits.ts';
+import { newState } from './loop.ts';
+import { projectText } from './prompts.ts';
+import { skillText } from './skills.ts';
+import { AgentError } from './types.ts';
+import type { Deps, Limits, Profile, State, Way } from './types.ts';
+import { runCheck } from './verify.ts';
+
+const sh = promisify(execFile);
+export const git = async (root: string, ...args: string[]) => (await sh('git', args, { cwd: root, maxBuffer: 64 << 20 })).stdout.trim();
+export const works = (root: string, ...args: string[]) => git(root, ...args).then(() => true, () => false);
+
+export const projectDir = () => git(process.cwd(), 'rev-parse', '--show-toplevel');
+export const branchDir = (root: string, cfg: { debate: { dir: string } }, branch: string) => join(root, cfg.debate.dir, branch);
+
+// /security-review compares with origin/HEAD. Without it the review looks at nothing, and the debate would still end as done.
+export async function originHeadProblem(root: string, mainBranch: string): Promise<string | null> {
+  if (await works(root, 'rev-parse', '--verify', '--quiet', 'origin/HEAD^{commit}')) return null;
+  const fix = (await works(root, 'remote', 'get-url', 'origin')) ? 'git remote set-head origin --auto' : `git symbolic-ref refs/remotes/origin/HEAD refs/heads/${mainBranch}`;
+  return `There is no origin/HEAD, so /security-review would have nothing to compare the changes with. Run this once, then start again:\n  ${fix}`;
+}
+
+// `problem` is why a debate cannot start here; `saved` is the state of the branch's last debate.
+// `unfinished` are the branch plans that were interrupted or wait for an answer.
+export type Project = {
+  root: string;
+  cfg: ReturnType<typeof loadConfig>;
+  branch: string;
+  dir: string;
+  problem: string | null;
+  saved?: State;
+  open: OpenQuestion[];
+  unfinished: { branch: string; detail: string }[];
+  roadmap: RoadmapPhase[];
+};
+
+export async function readState(path: string): Promise<State | undefined> {
+  try {
+    return JSON.parse(await readFile(path, 'utf8'));
+  } catch {
+    // no saved state, or not readable: fresh start
+    return undefined;
+  }
+}
+
+// Written aside and renamed, so a crash never leaves half a state; synchronous, because both reviewers save.
+export function writeState(path: string, s: State) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(`${path}.tmp`, JSON.stringify(s, null, 2));
+  renameSync(`${path}.tmp`, path);
+}
+
+export const planStatePath = (p: Pick<Project, 'root' | 'cfg'>, branch: string) => join(branchDir(p.root, p.cfg, branch), 'plan.json');
+
+async function unfinishedPlans(root: string, cfg: Project['cfg'], open: OpenQuestion[]): Promise<Project['unfinished']> {
+  const states = await Promise.all(globSync('**/plan.json', { cwd: join(root, cfg.debate.dir) }).map((f) => readState(join(root, cfg.debate.dir, f))));
+  const interrupted = states.flatMap((s) => (s?.phase === 'planning' && s.branch ? [s.branch] : []));
+  const waiting = open.filter(planWaits);
+  return [...new Set([...waiting.map((e) => e.branch), ...interrupted])].sort().map((branch) => {
+    const [own, left] = [waiting.filter((e) => e.branch === branch), waiting.filter((e) => e.branch === branch && !e.answer)];
+    return { branch, detail: left.length ? `waits for your answer: ${left.map((e) => e.id).join(', ')}` : own.length ? 'answered, goes on' : 'interrupted' };
+  });
+}
+
+export function readRoadmap(root: string, cfg: Project['cfg']): string {
+  try {
+    return readFileSync(join(root, cfg.docs.roadmap), 'utf8');
+  } catch {
+    // no roadmap: the owner describes the task
+    return '';
+  }
+}
+
+export async function openProject(): Promise<Project> {
+  const root = await projectDir();
+  const cfg = loadConfig(root);
+  const branch = await git(root, 'branch', '--show-current');
+  const dir = branchDir(root, cfg, branch);
+  let problem: string | null;
+  if (!cfg.verify) problem = `${CONFIG_FILE} has no verify command; run /devloop:init in this project.`;
+  else if (!branch || branch === cfg.mainBranch) problem = `The debate loop runs only on a feature branch, not on ${cfg.mainBranch}.`;
+  else problem = await originHeadProblem(root, cfg.mainBranch);
+  const saved = branch ? await readState(join(dir, 'state.json')) : undefined;
+  const open = openQuestions(root);
+  const form = new RegExp(cfg.git.branch);
+  return { root, cfg, branch, dir, problem, saved, open, unfinished: await unfinishedPlans(root, cfg, open), roadmap: parseRoadmap(readRoadmap(root, cfg), (b) => form.test(b)) };
+}
+
+export const projectOf = (p: Pick<Project, 'cfg'>, pluginRoot: string) => projectText(p.cfg, `node "${join(pluginRoot, 'bin/devloop.mjs')}"`);
+
+export function unknownProfile(cfg: Project['cfg'], name: string): string | null {
+  const known = Object.keys(cfg.debate.profiles);
+  return known.includes(name) ? null : `Unknown profile "${name}"; use one of: ${known.join(', ')}.`;
+}
+
+export function freshState(p: Project, pluginRoot: string, planText: string, planPath: string, profile: string): State {
+  const { maxRounds, budgetStepUsd } = p.cfg.debate;
+  const profiles: Record<string, Profile> = p.cfg.debate.profiles;
+  return { ...newState(planText, p.branch, { project: projectOf(p, pluginRoot), maxRounds, budgetStepUsd, profile, agents: profiles[profile] }), planPath };
+}
+
+// What a run shows and asks; the plain terminal and the full-screen one both implement it.
+export type Ui = Pick<Deps, 'ask' | 'answer' | 'confirm' | 'log' | 'waitUntil'> & {
+  listen(name: string): Omit<Listener, 'limits'>;
+  // Lets the terminal follow the calls, the checks and the saved state, and pause the run.
+  watch?(deps: Deps, state: State): Deps;
+};
+export type RunOptions = { pluginRoot: string; keepAwake: boolean; effort?: Effort; securityEffort?: Effort };
+// `report`: a debate ran, so its report belongs under the text. `plan` is a plan ready for its debate, on its branch.
+export type Outcome = { code: number; text: string; report?: boolean; plan?: string };
+
+export const WAYS: Way[] = ['recommendation', 'leave-out'];
+
+// Connects a state to the agents, the project's files and the owner, for the time of `work`.
+export async function withDeps<T>(p: Project, state: State, o: RunOptions, ui: Ui, save: (s: State) => void, work: (deps: Deps) => Promise<T>): Promise<T> {
+  const { root, cfg } = p;
+  const calls = new AbortController();
+  let limits: Limits = {};
+  const callAgent = callClaude(root, { pluginDir: o.pluginRoot, effortAll: o.effort, securityEffort: o.securityEffort, signal: calls.signal }, (name) => ({
+    ...ui.listen(name),
+    limits: (info) => (limits = readLimits(info, limits)),
+  }));
+  const base = () => branchBase(root, cfg.mainBranch);
+  const deps: Deps = {
+    async callAgent(req) {
+      try {
+        return await callAgent(req);
+      } catch (e) {
+        // Only when the limit came without an event that names its reset.
+        const known = [limits.fiveHour, limits.weekly].some((w) => w?.rejected && w.resetsAt > Date.now());
+        if (e instanceof AgentError && e.limit && !known) limits = { ...limits, ...limitsFromText(e.message) };
+        throw e;
+      }
+    },
+    limits: () => limits,
+    waitUntil: ui.waitUntil,
+    verify: () => runCheck(root, branchDir(root, cfg, state.branch), 'verify', cfg.verify),
+    // New files are part of the diff itself, generated files are left out.
+    async diff() {
+      return `\`\`\`diff\n${await workingDiff(root, await base(), cfg.debate.diffExclude)}\n\`\`\``;
+    },
+    async changedPaths() {
+      return changedPaths(root, await base());
+    },
+    skillText: (names) => skillText(root, o.pluginRoot, names),
+    ask: ui.ask,
+    answer: ui.answer,
+    confirm: ui.confirm,
+    questions: {
+      later: () => WAYS.find((w) => w === loadConfig(root).questions.later) ?? '',
+      remember: (later) => void mergeConfig(root, { questions: { later } }),
+      add: (q, way) =>
+        addQuestion(root, {
+          question: q.question,
+          options: q.options,
+          branch: state.branch,
+          blocks: way === 'wait',
+          why: q.why ?? '',
+          sensitive: q.sensitive && q.sensitive !== 'no' ? q.sensitive : '',
+          now: nowText(q, way, state.phase),
+        }),
+      answer: (id) => openQuestions(root).find((e) => e.id === id)?.answer ?? '',
+      close: (id) => closeQuestion(root, id),
+    },
+    newId: randomUUID,
+    async save(s) {
+      save(s);
+    },
+    log: ui.log,
+  };
+  const letSleep = o.keepAwake ? keepAwake(ui.log) : () => {};
+  try {
+    return await work(ui.watch?.(deps, state) ?? deps);
+  } finally {
+    // One reviewer can end the debate while the other still runs; it must not go on in the background.
+    calls.abort();
+    letSleep();
+  }
+}
+

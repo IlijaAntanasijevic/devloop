@@ -24,11 +24,11 @@ const agents = readdirSync(dir)
 const tools = (fm: Record<string, string>) => (fm.tools ?? '').split(',').map((t) => t.trim()).filter(Boolean);
 
 describe('agent definitions', () => {
-  it('has the five agents of the loop plus pentest', () => {
+  it('has the five agents of the loop plus planner and pentest', () => {
     const names = agents.map((a) => a.fm.name).sort();
-    const expected = [...Object.keys(DEFAULTS.debate.profiles.max).filter((k) => k !== 'command'), 'pentest'].sort();
+    const expected = [...Object.keys(DEFAULTS.debate.profiles.max).filter((k) => k !== 'command'), 'planner', 'pentest'].sort();
     expect(names).toEqual(expected);
-    expect(names).toHaveLength(6);
+    expect(names).toHaveLength(7);
   });
 
   it.each(agents.map((a) => [a.file, a.fm] as const))('%s: name matches file and model is opus', (file, fm) => {
@@ -36,7 +36,7 @@ describe('agent definitions', () => {
     expect(fm.model).toBe('opus');
   });
 
-  const READ_ONLY = ['critic', 'reviewer-security', 'reviewer-arch', 'judge'];
+  const READ_ONLY = ['critic', 'reviewer-security', 'reviewer-arch', 'judge', 'planner'];
   it.each(READ_ONLY)('%s: read-only tools with StructuredOutput', (name) => {
     const t = tools(agents.find((x) => x.fm.name === name)!.fm);
     expect(t).toContain('StructuredOutput');

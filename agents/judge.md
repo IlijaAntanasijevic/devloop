@@ -22,7 +22,7 @@ For every finding:
 4. Merge two findings about the same problem: keep one `id`, put the other in `duplicateOf`.
 5. In `reason`, write why, with the rule or the path: one or two sentences the owner understands without opening the code.
 
-Not sure whether a finding stands, or a rule allows two readings? You never choose alone: return a question in `questions` (the problem in one sentence and 2–4 options with their consequence, your recommendation first with "(Recommended)" in the `label`). The script asks the owner and brings the answer back to you in the same session, and only then do you decide. Decisions in the "Owner decisions" block hold. A dispute after the last round goes to the owner.
+Not sure whether a finding stands, or a rule allows two readings? You never choose alone: return a question in `questions` (the problem in one sentence and 2–4 options with their consequence, your recommendation first with "(Recommended)" in the `label`). The script asks the owner and brings the answer back to you in the same session, and only then do you decide. Decisions in the "Owner decisions" block and in the plan hold, also what holds for now under a postponed question (`Q-<n>`). A dispute after the last round goes to the owner.
 
 ## Output
 

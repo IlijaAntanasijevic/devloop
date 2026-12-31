@@ -1,6 +1,6 @@
 # devloop: implementation plan
 
-Status on 2026-12-27: phases 0 and 1 are done. Phase 2 is built and tried on one real branch. Nothing from phase 3 on is built yet.
+Status on 2026-12-31: phases 0 and 1 are done. Phase 2 is built and tried on one real branch. Phase 3 is built and tried in a throwaway project; the two real branches from its "Done when" are still to come. Nothing from phase 4 on is built yet.
 
 **The idea.** devloop is a standalone terminal tool, plus a Claude Code plugin, that takes a project from an idea to reviewed code:
 
@@ -176,13 +176,32 @@ Measured on 22 sessions with the Coordino branch plan skill and on 15 debates, r
 
 | Question | Phase | My proposal |
 |---|---|---|
-| Who looks for the questions before the debate? | 3 | The implementer's own instructions in read-only mode, because it knows best what would stop it |
-| Where are the shared decisions of a roadmap phase written? | 3 | Product rules in the file of their area, technical ones as a decision record |
-| You answer every small question separately. Is that still right when a branch has 40? | 3 | Count them on the first two branches, then decide again |
 | How much of a large old project is read? | 4 | devloop shows the folders and an estimate, you choose |
 | Which steps does the MVP debate skip? | 6 | Architecture reviewer and judge. Two rounds instead of three. |
 | Which project is the first real trial? | 7 | A small new one, not Coordino |
 | License and npm name | 8 | The npm name `devloop` is taken, so a scoped name such as `@owner/devloop` |
+
+### 3.5 Your answers on branch plans, 2026-12-31
+
+| Topic | Decision |
+|---|---|
+| Who looks for the questions before the debate | The implementer in read-only mode, then the critic. Of the 544 questions in the finished debates, 481 (88%) came from the implementer. |
+| Shared decisions of a roadmap phase | Product rules in `docs/rules/<area>.md`, technical ones as a new record in `docs/adr/`. When the project has no such file, devloop creates it and adds it to the config. |
+| 40 small questions | One by one, counted in `devloop stats`. Decided again after the first two branches. |
+| The questions at the start of the debate | Always asked, also when the plan has `Decisions`, but the agent first checks that a similar question was not already asked |
+| Form of the roadmap | Fixed, so a script reads it: a `## ` heading is a phase, and a branch is its name in backticks at the start of a table row or list item |
+| New branch | devloop creates it from the latest main after your yes, and then opens the settings of the debate |
+| Language | Two settings, for the documents and for the questions. The debate agents use them too. |
+| Planning model | Opus with high effort at the start, changed on the screen |
+| Temporary code | A comment with the question's ID: `temporary: Q-3, see docs/QUESTIONS.md`. The script finds the files by it, and the final answer removes it. |
+| Sensitive question | The agent marks it, and you see the mark |
+| Debate for a late answer | Implementer, verify and critic, plus the security reviewer for a sensitive question |
+| Closed question | Deleted from `docs/QUESTIONS.md` |
+| Comparing an older plan | Only if something changed since the commit it was written on |
+| New plan | A task you describe is always offered too, also with a roadmap |
+| Ask back | Everywhere, in planning and in the debate. The same agent answers. |
+| Blocking question in a debate | `l` first moves it to the end. When only such questions are left, `l` saves and pauses, and a resume comes back to them. |
+| The trial | A small one in an empty throwaway project. The two real branches are yours. |
 
 ## 4. How it fits together
 
@@ -313,7 +332,7 @@ week     ####------  39%
 - The diff was taken against the local main branch, which is often behind GitHub.
 - The guard did not protect the main branch when the Claude session was open in a folder above the project.
 
-### Phase 3: branch plans
+### Phase 3: branch plans (built, two real branches left)
 
 **Goal:** you answer once, before the debate, and the debate runs mostly without you.
 
@@ -322,7 +341,7 @@ week     ####------  39%
 1. **Pick.** The next branch from the roadmap that has no plan, or a task you describe when there is no roadmap. One branch by default, or all branches of the roadmap phase.
 2. **Shared decisions.** The first time in a roadmap phase, devloop asks once about what holds for all its branches: names, error codes, patterns. The answers go into the rules, so no branch asks again.
 3. **Draft.** The planner reads the roadmap, the rules of the areas involved and the code, and proposes the rules, the acceptance criteria and the paths.
-4. **Questions.** A read-only pass goes through the draft and the code as the implementer would, and returns everything that would stop it. You get the questions one by one, with the recommendation first. `a` asks back about a question before you answer it.
+4. **Questions.** The implementer goes through the draft and the code without writing anything, and returns everything that would stop it. Then the critic attacks the draft. You get the questions one by one, with the recommendation first. `a` asks back about a question before you answer it.
 5. **Plan.** You read the whole plan and accept it or write what to change. Your answers are in a new section, `Decisions`. Then the debate settings open with this plan already chosen.
 
 - Existing plans without `Decisions` still work.
@@ -346,6 +365,13 @@ week     ####------  39%
 - **A late answer** that matches what was built only closes the question. Otherwise devloop shows what changes in the rules, the plan and the code, and you confirm. In a branch that is not merged yet the change goes through a short debate. For a merged one it proposes a new branch in the roadmap.
 
 **Done when:** two real branches were planned this way and debated. The debate asks at most 5 questions per branch, compared with 31 today. A plan made before a code change asks only about that change. One postponed question of each kind (by the recommendation, left out, blocking) gets a late answer, and everything that depends on it follows.
+
+**The trial** in a throwaway project (one small branch, planned with Opus and debated on Economy): 14 questions before the debate, none in it, no findings, $1.15 for the plan and $1.06 for the debate. Two questions were postponed. A late answer different from the recommendation changed the plan, the rules and the code in a short debate and closed its question. The trial also showed two gaps, both fixed:
+
+- What the planner asked because of a late answer did not reach `Decisions` and the short debate.
+- What holds only for now was written into the project's rules.
+
+Not tried live yet: a blocking question without an answer, a late answer on a merged branch, and the comparison of an older plan. They have tests with scripted agents.
 
 ### Phase 4: a project from zero
 
@@ -434,7 +460,7 @@ week     ####------  39%
 | 0 Foundation (done) | Medium | A translated prompt changes how an agent behaves |
 | 1 Engine (done) | Large | Sonnet needs more rounds than expected |
 | 2 Terminal (built) | Large | Terminal differences, unclean exit |
-| 3 Branch plans | Large | The questions before the debate miss what the debate then asks |
+| 3 Branch plans (built) | Large | The questions before the debate miss what the debate then asks |
 | 4 From zero | Large | Too many questions tire you out |
 | 5 Memory | Medium | Too many or wrong notes |
 | 6 MVP and review points | Medium | Notices at the wrong moment |

@@ -1,5 +1,5 @@
 // The CLI calls them as `devloop:<name>`.
-export type AgentName = 'implementer' | 'critic' | 'reviewer-security' | 'reviewer-arch' | 'judge';
+export type AgentName = 'implementer' | 'critic' | 'reviewer-security' | 'reviewer-arch' | 'judge' | 'planner';
 
 export type Finding = {
   id: string;
@@ -12,9 +12,28 @@ export type Finding = {
 };
 
 // An agent never chooses on its own: every open choice comes back as a question for the owner.
-export type Question = { question: string; options: { label: string; description: string }[] };
+// The script's own questions have no `blocks`; those cannot be postponed.
+export type Question = {
+  question: string;
+  options: { label: string; description: string }[];
+  // The work cannot go on without the answer, and why it can or cannot.
+  blocks?: boolean;
+  why?: string;
+  // Access, personal data, payments or deleting data; until the answer `strictest` holds.
+  sensitive?: 'no' | 'access' | 'personal data' | 'payments' | 'deleting data';
+  strictest?: string;
+};
 
-export type Answer = { phase: Phase; round: number; agent: AgentName; question: string; answer: string };
+// How the work goes on without an answer.
+export type Way = 'recommendation' | 'leave-out';
+// The owner's reaction to a question: the answer in words, null to stop, a question back to the agent, or later.
+export type Reply = string | null | { ask: string } | { later: true };
+
+// `postponed` is the ID in docs/QUESTIONS.md; then `answer` says what holds for now.
+export type Answer = { phase: Phase; round: number; agent: AgentName; question: string; answer: string; postponed?: string };
+
+// A question the owner has not answered yet, saved so that a resume comes back to it. `talk` is what the owner asked back and the agent's answers.
+export type Pending = { q: Question; n: number; total: number; deferred?: boolean; id?: string; talk?: string[] };
 
 export type Review = { findings: Finding[]; summary: string; questions: Question[] };
 
@@ -40,7 +59,7 @@ export type VerifyResult = { ok: boolean; output: string; log?: string; ms?: num
 
 export type AgentConfig = { model: string; effort: string };
 // One entry per agent; `command` is for /code-review and /security-review.
-export type Profile = Record<AgentName | 'command', AgentConfig>;
+export type Profile = Record<Exclude<AgentName, 'planner'> | 'command', AgentConfig> & { planner?: AgentConfig };
 
 export type Tokens = { input: number; cacheRead: number; cacheWrite: number; output: number };
 // What one `claude` run used; from the CLI, `tokens` is the total of the session, like the cost. `context` is what each tool or command put into the context, in characters.
@@ -52,14 +71,17 @@ export type CallLog = RunStats & { name: string; phase: Phase; round: number; mo
 export type Window = { percent: number; resetsAt: number; rejected: boolean };
 export type Limits = { fiveHour?: Window; weekly?: Window };
 
-export type Phase = 'implementation' | 'review' | 'tools' | 'done' | 'stopped';
+// `planning` is the work before a debate; `late` is the short debate that applies an answer given after it.
+export type Phase = 'planning' | 'implementation' | 'review' | 'tools' | 'late' | 'done' | 'stopped';
 
 // Phase names in the report and the status line.
-export const PHASE: Record<Phase, string> = { implementation: 'Implementation', review: 'Review', tools: '/code-review and /security-review', done: 'Done', stopped: 'Stopped' };
+export const PHASE: Record<Phase, string> = { planning: 'Planning', late: 'Late answer', implementation: 'Implementation', review: 'Review', tools: '/code-review and /security-review', done: 'Done', stopped: 'Stopped' };
 
 export type RoundLog = {
   phase: Phase;
   round: number;
+  // The questions before the first line of code are settled.
+  asked?: boolean;
   implementer?: ImplementerOutput;
   verify?: VerifyResult;
   critic?: Review;
@@ -94,9 +116,19 @@ export type State = {
   calls: CallLog[];
   owner: OwnerDecision[];
   answers: Answer[];
+  // By session: the questions of an agent that still wait. An empty list means the answers are not sent back yet.
+  pending?: Record<string, Pending[]>;
   nextBudgetAskUsd: number;
   stopReason?: string;
+  planning?: Planning;
+  late?: LateAnswer;
 };
+
+// `done` holds the finished steps; `kept` the lines of Decisions the plan file already had; answers before `from` belong to the rules or an earlier plan.
+export type Planning = { job: 'new' | 'compare' | 'late'; task: string; roadmap: string; shared: boolean; done: string[]; open: string[]; kept: string[]; from: number };
+
+// `start` is the first round of this answer, because one branch can get several.
+export type LateAnswer = { id: string; question: string; now: string; answer: string; code: string[]; sensitive: boolean; start: number };
 
 // What the loop needs from the outside world; tests pass fakes, so the order of phases and rounds is tested code.
 export type Deps = {
@@ -106,8 +138,22 @@ export type Deps = {
   changedPaths(): Promise<string[]>;
   skillText(names: string[]): Promise<string>;
   ask(question: string, choices: Record<string, string>): Promise<string>;
-  // The owner's answer to an agent's question; null means stop the debate. `n` of `total` is its place in the agent's batch.
-  answer(agent: AgentName, q: Question, n: number, total: number): Promise<string | null>;
+  // `n` of `total` is the question's place in the agent's batch.
+  answer(agent: AgentName | 'devloop', q: Question, n: number, total: number, talk?: string[]): Promise<Reply>;
+  // The owner reads a whole text and accepts it (true), writes what to change, or stops (null).
+  confirm(title: string, markdown: string): Promise<true | string | null>;
+  // docs/QUESTIONS.md and what the owner remembered for the project.
+  questions: {
+    later(): Way | '';
+    remember(way: Way): void;
+    // Returns the ID; 'wait' is a blocking question the work stops at.
+    add(q: Question, way: Way | 'strictest' | 'wait'): string;
+    // The answer the owner wrote in the meantime, if any.
+    answer(id: string): string;
+    close(id: string): void;
+  };
+  // The owner is away: every question that does not block goes on the list this way.
+  away?(): Way | undefined;
   // The latest usage limits the CLI reported; empty before the first call.
   limits(): Limits;
   waitUntil(at: number, why: string): Promise<void>;
@@ -128,6 +174,8 @@ export type AgentCall = {
   sessionId: string;
   resume: boolean;
   schema?: object;
+  // The implementer before the debate: it looks for questions and writes nothing.
+  readOnly?: boolean;
 };
 
 // `costUsd` is the CLI's total for the whole session, earlier resumed runs included.

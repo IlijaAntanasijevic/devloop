@@ -1,13 +1,14 @@
 import * as P from './prompts.ts';
-import { commitSchema, implementerSchema, judgeSchema, questionsSchema, reviewSchema } from './schemas.ts';
+import { askBackSchema, commitSchema, implementerSchema, judgeSchema, questionsSchema, reviewSchema } from './schemas.ts';
 import { checkSubject } from '../checks/commits.mjs';
 import { DEFAULTS } from '../checks/config.mjs';
+import { nowText } from '../plan/questions.ts';
 import { dateTime, limitsText } from './limits.ts';
 import { skillNames } from './skills.ts';
 import type { SkillsConfig } from './skills.ts';
 import { AgentError, PHASE, Pause, Stop } from './types.ts';
 import type {
-  AgentName, Answer, CommitOutput, Deps, Finding, ImplementerOutput, Judgement, Limits, Phase, Profile, Question, Review, RoundLog, RunStats, State, Tokens,
+  AgentName, CommitOutput, Deps, Finding, ImplementerOutput, Judgement, LateAnswer, Limits, Pending, Phase, Profile, Question, Review, RoundLog, RunStats, State, Tokens, Way,
 } from './types.ts';
 
 type Start = { project?: string; maxRounds?: number; budgetStepUsd?: number; profile?: string; agents?: Profile };
@@ -34,9 +35,15 @@ const REVIEW_FIX_STEPS: (keyof RoundLog)[] = ['security', 'arch', 'implementer',
 const TOOLS_STEPS: (keyof RoundLog)[] = ['codeReview', 'securityReview', 'implementer', 'verify'];
 const TOOLS_NEXT_STEPS: (keyof RoundLog)[] = ['implementer', 'verify'];
 const STEP_KEYS = [...new Set([...IMPLEMENTATION_STEPS, ...REVIEW_FIX_STEPS, ...TOOLS_STEPS])];
+export const PLANNING_STEPS = ['shared', 'draft', 'implementer', 'critic', 'plan', 'accept'];
 
 // Done steps against the fewest still ahead if every step from now ends clean.
 export function progress(s: State): { done: number; remaining: number; percent: number } {
+  if (s.planning) {
+    const steps = PLANNING_STEPS.filter((k) => k !== 'shared' || s.planning!.shared);
+    const done = steps.filter((k) => s.phase === 'done' || s.planning!.done.includes(k)).length;
+    return { done, remaining: steps.length - done, percent: Math.floor((100 * done) / steps.length) };
+  }
   const done = s.rounds.reduce((n, r) => n + STEP_KEYS.filter((k) => r[k] !== undefined).length, 0);
   const log = s.rounds.find((r) => r.phase === s.phase && r.round === s.round);
   const left = (steps: (keyof RoundLog)[]) => steps.filter((k) => log?.[k] === undefined).length;
@@ -47,27 +54,43 @@ export function progress(s: State): { done: number; remaining: number; percent: 
     remaining = left(log?.security && log.arch && findings.length ? REVIEW_FIX_STEPS : REVIEW_STEPS) + TOOLS_STEPS.length;
   }
   if (s.phase === 'tools') remaining = left(s.round === 1 ? TOOLS_STEPS : TOOLS_NEXT_STEPS);
+  if (s.phase === 'late') remaining = left(s.late!.sensitive ? [...IMPLEMENTATION_STEPS, 'security'] : IMPLEMENTATION_STEPS);
   return { done, remaining, percent: Math.floor((100 * done) / (done + remaining || 1)) };
 }
+
+// The rounds of a late answer go on after the earlier ones, so their sessions and findings stay apart.
+export const roundIn = (s: State) => (s.phase === 'late' ? s.round - s.late!.start + 1 : s.round);
 
 // One line per step, and the answer to the owner's Enter while no question waits.
 export function statusLine(s: State, key: string, limits: Limits = {}): string {
   const { done, remaining, percent } = progress(s);
-  const round = s.phase === 'tools' ? `round ${s.round}` : s.round <= s.maxRounds ? `round ${s.round} of at most ${s.maxRounds}` : `round ${s.round}, extra`;
-  return `[${percent}%] ${PHASE[s.phase]}, ${round}: ${key} · step ${done + 1}, at least ${remaining - 1} left · ${[`$${totalCost(s).toFixed(2)}`, limitsText(limits)].filter(Boolean).join(' · ')}`;
+  const n = roundIn(s);
+  const round = s.phase === 'planning' ? '' : s.phase === 'tools' ? `, round ${n}` : n <= s.maxRounds ? `, round ${n} of at most ${s.maxRounds}` : `, round ${n}, extra`;
+  return `[${percent}%] ${PHASE[s.phase]}${round}: ${key} · step ${done + 1}, at least ${remaining - 1} left · ${[`$${totalCost(s).toFixed(2)}`, limitsText(limits)].filter(Boolean).join(' · ')}`;
 }
 
-type Ctx = { state: State; planPaths: string[]; deps: Deps; skills: SkillsConfig; gateLock: Promise<void>; weeklyAsked?: boolean };
+export type Ctx = { state: State; planPaths: string[]; deps: Deps; skills: SkillsConfig; gateLock: Promise<void>; weeklyAsked?: boolean };
+
+export function context(state: State, planPaths: string[], deps: Deps, skills: SkillsConfig): Ctx {
+  // Cut off before its first answer: the CLI may already know the id and would refuse it.
+  for (const [key, s] of Object.entries(state.sessions)) if (!s.started) delete state.sessions[key];
+  return { state, planPaths, deps, skills, gateLock: Promise.resolve() };
+}
+
+// Puts a finished debate back to work for one late answer; its report, costs and earlier rounds stay.
+export function startLate(state: State, late: Omit<LateAnswer, 'start'>): State {
+  const start = Math.max(0, ...state.rounds.filter((r) => r.phase === 'late').map((r) => r.round)) + 1;
+  return Object.assign(state, { phase: 'late', round: start, late: { ...late, start }, stopReason: undefined });
+}
 
 // Runs from wherever the saved state stopped; every finished step is saved, so a crash repeats at most one step.
 export async function runDebate(state: State, planPaths: string[], deps: Deps, skills: SkillsConfig = DEFAULTS.skills): Promise<State> {
-  const c: Ctx = { state, planPaths, deps, skills, gateLock: Promise.resolve() };
-  // Cut off before its first answer: the CLI may already know the id and would refuse it.
-  for (const [key, s] of Object.entries(state.sessions)) if (!s.started) delete state.sessions[key];
+  const c = context(state, planPaths, deps, skills);
   try {
-    if (state.phase === 'implementation') await implementation(c);
+    if (state.phase === 'implementation') await implementation(c, 'implementation');
     if (state.phase === 'review') await review(c);
     if (state.phase === 'tools') await tools(c);
+    if (state.phase === 'late') await implementation(c, 'late');
   } catch (e) {
     if (!(e instanceof Stop)) throw e;
     state.phase = 'stopped';
@@ -83,10 +106,12 @@ function roundLog(c: Ctx, phase: Phase, round: number): RoundLog {
   return log;
 }
 
-const dismissed = (s: State, id: string) => s.owner.some((o) => o.id === id && o.choice === 'dismiss');
+// A late answer starts with a new critic, whose ids may repeat the dismissed ones of the debate before it.
+const dismissed = (s: State, id: string) =>
+  s.owner.some((o) => o.id === id && o.choice === 'dismiss' && (s.phase !== 'late' || (o.phase === 'late' && o.round >= s.late!.start)));
 
 // The first message of a session carries the project facts next to the plan.
-const planWithProject = (s: State) => P.join(P.projectBlock(s.project), P.planBlock(s.plan));
+export const planWithProject = (s: State) => P.join(P.projectBlock(s.project), P.planBlock(s.plan));
 
 async function step<T>(c: Ctx, log: RoundLog, key: keyof RoundLog, run: () => Promise<T>): Promise<T> {
   if (log[key] === undefined) {
@@ -101,10 +126,10 @@ async function step<T>(c: Ctx, log: RoundLog, key: keyof RoundLog, run: () => Pr
 }
 
 // Every round is a new session, so its context stays small; only questions and retries go back into the same one.
-const sessionKey = (s: State, agent: AgentName) => `${agent}-${s.phase}-${s.round}`;
+export const sessionKey = (s: State, agent: AgentName) => `${agent}-${s.phase}-${s.round}`;
 
 // Skills not yet sent in this session; implementer and critic add them by path as the diff grows.
-async function newSkills(c: Ctx, agent: AgentName, changed?: string[]): Promise<string> {
+export async function newSkills(c: Ctx, agent: AgentName, changed?: string[]): Promise<string> {
   const paths = [...c.planPaths, ...(changed ?? (await c.deps.changedPaths()))];
   const s = session(c, sessionKey(c.state, agent));
   const names = skillNames(c.skills, agent, paths).filter((n) => !s.skills.includes(n));
@@ -125,8 +150,10 @@ async function handoff(c: Ctx): Promise<string> {
 // The findings of a critic or reviewer from the previous round that are still open, and all its closed ones, so a new session neither repeats them nor reuses their ids.
 function ownFindings(c: Ctx, key: 'critic' | 'security' | 'arch'): string {
   const { state } = c;
-  const earlier = state.rounds.filter((r) => r.phase === state.phase && r.round < state.round);
-  const open = (earlier.at(-1)?.[key]?.findings ?? []).filter((f) => !dismissed(state, f.id));
+  const isLate = state.phase === 'late';
+  const earlier = state.rounds.filter((r) => (r.phase === state.phase ? r.round < state.round : isLate));
+  const last = isLate && roundIn(state) === 1 ? undefined : earlier.at(-1);
+  const open = (last?.[key]?.findings ?? []).filter((f) => !dismissed(state, f.id));
   const closed = new Map<string, P.Closed>();
   for (const r of earlier) {
     for (const f of r[key]?.findings ?? []) {
@@ -138,7 +165,7 @@ function ownFindings(c: Ctx, key: 'critic' | 'security' | 'arch'): string {
   return P.join(P.findingsBlock('Your findings from the previous round', open), P.closedBlock([...closed.values()]));
 }
 
-function session(c: Ctx, key: string) {
+export function session(c: Ctx, key: string) {
   return (c.state.sessions[key] ??= { id: c.deps.newId(), started: false, costUsd: 0, skills: [] });
 }
 
@@ -146,7 +173,7 @@ async function call<T>(c: Ctx, agent: AgentName | 'command', key: string, prompt
   const s = session(c, key);
   const { phase, round } = c.state;
   const name = agent === 'command' ? prompt : agent;
-  const { model, effort } = c.state.agents[agent];
+  const { model, effort } = c.state.agents[agent]!;
   const book = (costUsd: number, run?: RunStats) => {
     if (run) {
       const before = s.tokens;
@@ -168,7 +195,7 @@ async function call<T>(c: Ctx, agent: AgentName | 'command', key: string, prompt
     c.gateLock = turn.catch(() => undefined);
     await turn;
     try {
-      const reply = await c.deps.callAgent({ agent, name, model, effort, prompt, sessionId: s.id, resume: s.started, schema });
+      const reply = await c.deps.callAgent({ agent, name, model, effort, prompt, sessionId: s.id, resume: s.started, schema, ...(phase === 'planning' && { readOnly: true }) });
       s.started = true;
       book(reply.costUsd, reply.run);
       if (agent !== 'command') s.answers = seen;
@@ -194,21 +221,82 @@ async function call<T>(c: Ctx, agent: AgentName | 'command', key: string, prompt
 }
 
 // The agent stops at an open choice: nothing else runs until the owner answers, and the answers go back to the same session.
-async function consult<T extends { questions: Question[] }>(c: Ctx, agent: AgentName, prompt: string, schema: object): Promise<T> {
+export async function consult<T extends { questions: Question[] }>(c: Ctx, agent: AgentName, prompt: string, schema: object): Promise<T> {
   const key = sessionKey(c.state, agent);
-  let out = (await call<T>(c, agent, key, prompt, schema)).output;
-  while (out.questions.length) {
-    const answers: Answer[] = [];
-    for (const [i, q] of out.questions.entries()) {
-      const a = await c.deps.answer(agent, q, i + 1, out.questions.length);
-      if (a === null) throw new Stop(`the owner stopped at a question from ${agent}`);
-      answers.push({ phase: c.state.phase, round: c.state.round, agent, question: q.question, answer: a });
+  const pending = (c.state.pending ??= {});
+  // After a resume the questions that still wait come first, without a new call.
+  let out = pending[key] ? undefined : (await call<T>(c, agent, key, prompt, schema)).output;
+  while (!out || out.questions.length) {
+    if (out) {
+      const total = out.questions.length;
+      pending[key] = out.questions.map((q, i) => ({ q, n: i + 1, total }));
+      await c.deps.save(c.state);
     }
-    c.state.answers.push(...answers);
-    await c.deps.save(c.state);
-    out = (await call<T>(c, agent, key, P.ANSWERED, schema)).output;
+    // Saved questions can outlive their session, as in a plan continued on another computer; then the whole task goes again.
+    const next = session(c, key).started ? P.ANSWERED : prompt;
+    await settle(c, agent, key, pending[key]);
+    out = (await call<T>(c, agent, key, next, schema)).output;
+    delete pending[key];
   }
   return out;
+}
+
+// What `later` does with a question that does not block, unless the project already has a rule for it.
+async function chooseWay({ deps }: Ctx): Promise<Way> {
+  const known = deps.questions.later();
+  if (known) return known;
+  const a = await deps.ask('How does the work go on until you answer?', {
+    r: 'for now by the recommendation',
+    o: 'leave that part out',
+    a: 'always by the recommendation in this project',
+    x: 'always leave that part out in this project',
+  });
+  const way = a === 'r' || a === 'a' ? 'recommendation' : 'leave-out';
+  if (a === 'a' || a === 'x') deps.questions.remember(way);
+  return way;
+}
+
+// The questions of one batch, one by one. Every answer is saved at once, so leaving in the middle loses none.
+export async function settle(c: Ctx, agent: AgentName, key: string, items: Pending[]) {
+  const { state, deps } = c;
+  while (items.length) {
+    const it = items[0];
+    const { q } = it;
+    const record = (answer: string, postponed?: string) => {
+      items.shift();
+      state.answers.push({ phase: state.phase, round: state.round, agent, question: q.question, answer, ...(postponed && { postponed }) });
+      return deps.save(state);
+    };
+    const inFile = it.id && deps.questions.answer(it.id);
+    const way = q.blocks === false ? deps.away?.() : undefined;
+    const a = inFile || (way ? { later: true as const } : await deps.answer(agent, q, it.n, it.total, it.talk));
+    if (a === null) throw new Stop(`the owner stopped at a question from ${agent}`);
+    if (typeof a === 'string') {
+      await record(a);
+      if (it.id) deps.questions.close(it.id);
+    } else if ('ask' in a) {
+      const prompt = P.join(P.askBack(q, a.ask), session(c, key).started ? '' : planWithProject(state));
+      const { output } = await call<{ answer: string }>(c, agent, key, prompt, askBackSchema);
+      it.talk = [...(it.talk ?? []), `You: ${a.ask}`, `${agent}: ${output.answer}`];
+      await deps.save(state);
+    } else if (q.blocks === false) {
+      // A remembered choice does not count here: the strictest variant holds until the owner answers.
+      const how = q.sensitive && q.sensitive !== 'no' ? 'strictest' : (way ?? (await chooseWay(c)));
+      const id = deps.questions.add(q, how);
+      await record(P.postponed(id, nowText(q, how, state.phase), how === 'leave-out'), id);
+    } else if (items.length > 1 && !it.deferred) {
+      it.deferred = true;
+      items.push(items.shift()!);
+    } else {
+      // Everything left blocks: it goes on the list, and a resume comes back to it.
+      for (const x of items) {
+        x.id ??= deps.questions.add(x.q, 'wait');
+        x.deferred = false;
+      }
+      await deps.save(state);
+      throw new Pause(`${items.length === 1 ? 'a question that blocks the work waits' : `${items.length} questions that block the work wait`} for your answer${items[0].id ? ` (${items.map((x) => x.id).join(', ')})` : ''}`);
+    }
+  }
 }
 
 // After a done debate a new implementer session proposes the commit subject from the handoff; checked like the commit-msg hook.
@@ -286,7 +374,7 @@ async function dispute(c: Ctx, items: { id: string; text: string }[], verifyOk: 
 
 async function nextRoundOrPhase(c: Ctx, blocking: { id: string; text: string }[], verifyOk: boolean, next: Phase) {
   if (verifyOk && blocking.length === 0) return enter(c, next);
-  if (c.state.round >= c.state.maxRounds && !(await dispute(c, blocking, verifyOk))) return enter(c, next);
+  if (roundIn(c.state) >= c.state.maxRounds && !(await dispute(c, blocking, verifyOk))) return enter(c, next);
   c.state.round++;
   await c.deps.save(c.state);
 }
@@ -295,7 +383,7 @@ async function nextRoundOrPhase(c: Ctx, blocking: { id: string; text: string }[]
 function switchToOpus(c: Ctx) {
   const { state } = c;
   const { model } = state.agents.implementer;
-  if (state.round < SWITCH_AFTER_ROUND || !/sonnet|haiku/i.test(model)) return;
+  if (roundIn(state) < SWITCH_AFTER_ROUND || !/sonnet|haiku/i.test(model)) return;
   state.agents.implementer = { ...state.agents.implementer, model: 'opus' };
   state.switched = { round: state.round, from: model };
   c.deps.log(`Round ${state.round} still has blocking findings: the implementer switches from ${model} to opus until the end of this debate.`);
@@ -307,38 +395,51 @@ async function enter(c: Ctx, phase: Phase) {
   await c.deps.save(c.state);
 }
 
-async function implementation(c: Ctx) {
+// The loop of the implementer and the critic. A late answer uses it too: it starts from finished code, looks only at that change and ends the debate.
+async function implementation(c: Ctx, phase: 'implementation' | 'late') {
   const { state, deps } = c;
-  while (state.phase === 'implementation') {
+  const isLate = phase === 'late';
+  while (state.phase === phase) {
     const r = state.round;
-    const log = roundLog(c, 'implementation', r);
-    const prev = r > 1 ? roundLog(c, 'implementation', r - 1) : undefined;
+    const log = roundLog(c, phase, r);
+    const prev = roundIn(state) > 1 ? roundLog(c, phase, r - 1) : undefined;
+    const about = isLate ? P.lateBlock(state.late!) : '';
 
     await step(c, log, 'implementer', async () => {
       if (prev) {
-        const prompt = P.join(P.FIX, await handoff(c), P.findingsBlock('Findings of the critic', prev.critic!.findings.filter((f) => !dismissed(c.state, f.id))));
+        const open = [...prev.critic!.findings, ...(prev.security?.findings ?? [])].filter((f) => !dismissed(state, f.id));
+        const prompt = P.join(P.FIX, await handoff(c), about, P.findingsBlock(isLate ? 'Findings on the change' : 'Findings of the critic', open));
         return consult<ImplementerOutput>(c, 'implementer', prompt, implementerSchema);
       }
+      if (isLate) return consult<ImplementerOutput>(c, 'implementer', P.join(P.LATE_FIX, await handoff(c), about), implementerSchema);
       // Questions before the first line of code.
-      await consult(c, 'implementer', P.join(P.PREFLIGHT, planWithProject(state), await newSkills(c, 'implementer')), questionsSchema);
+      if (!log.asked) {
+        await consult(c, 'implementer', P.join(P.PREFLIGHT, planWithProject(state), await newSkills(c, 'implementer')), questionsSchema);
+        log.asked = true;
+        await deps.save(state);
+      }
       return consult<ImplementerOutput>(c, 'implementer', P.IMPLEMENT, implementerSchema);
     });
     const verify = await step(c, log, 'verify', () => deps.verify());
-    const critic = await step(c, log, 'critic', async () => {
-      const prompt = P.join(
-        prev ? P.CRITIC_NEXT : P.CRITIC_FIRST,
+    const look = async (agent: AgentName, key: 'critic' | 'security', first: string) =>
+      P.join(
+        prev ? P.CRITIC_NEXT : first,
         planWithProject(state),
-        await newSkills(c, 'critic'),
-        prev ? P.join(ownFindings(c, 'critic'), P.responsesBlock(log.implementer!.responses)) : '',
+        about,
+        await newSkills(c, agent),
+        prev || isLate ? ownFindings(c, key) : '',
+        prev ? P.responsesBlock(log.implementer!.responses) : '',
         P.diffBlock(await deps.diff()),
         P.verifyBlock(verify),
       );
-      return consult<Review>(c, 'critic', prompt, reviewSchema);
-    });
+    const critic = await step(c, log, 'critic', async () => consult<Review>(c, 'critic', await look('critic', 'critic', isLate ? P.CRITIC_LATE : P.CRITIC_FIRST), reviewSchema));
+    const security = isLate && state.late!.sensitive
+      ? await step(c, log, 'security', async () => consult<Review>(c, 'reviewer-security', await look('reviewer-security', 'security', P.SECURITY_LATE), reviewSchema))
+      : undefined;
 
-    const blocking = critic.findings.filter((f) => f.blocking && !dismissed(c.state, f.id)).map(item);
+    const blocking = [...critic.findings, ...(security?.findings ?? [])].filter((f) => f.blocking && !dismissed(state, f.id)).map(item);
     if (blocking.length || !verify.ok) switchToOpus(c);
-    await nextRoundOrPhase(c, blocking, verify.ok, 'review');
+    await nextRoundOrPhase(c, blocking, verify.ok, isLate ? 'done' : 'review');
   }
 }
 

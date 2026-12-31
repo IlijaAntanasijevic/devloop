@@ -17,8 +17,13 @@ export const DEFAULTS = {
   mainBranch: 'main',
   verify: '',
   check: '',
-  docs: { rules: [], protections: '', adr: '', locked: [] },
-  plan: { sections: ['Rules', 'Acceptance criteria', 'Paths'], paths: 'Paths' },
+  docs: { rules: [], protections: '', adr: '', locked: [], roadmap: 'ROADMAP.md' },
+  // Model and effort are for planning a branch, in every profile.
+  plan: { sections: ['Rules', 'Acceptance criteria', 'Paths'], paths: 'Paths', model: 'opus', effort: 'high' },
+  // Asked at the first branch plan.
+  language: { documents: '', questions: '' },
+  // What `later` does with a question that does not block: '' asks every time, 'recommendation' or 'leave-out'.
+  questions: { later: '' },
   skills: {
     base: {
       implementer: ['devloop:code-quality'],
