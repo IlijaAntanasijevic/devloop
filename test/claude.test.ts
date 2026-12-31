@@ -1,8 +1,8 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../checks/config.mjs';
 import { IMPLEMENTER_DENY, callClaude, cliArgs, parseReply } from '../debate/claude.ts';
 import type { CliOptions } from '../debate/claude.ts';
@@ -164,13 +164,21 @@ describe('parseReply', () => {
 });
 
 describe('callClaude', () => {
-  // A stand-in for the CLI that plays the recorded stream.
-  it('runs claude, reports the tools and limits live and returns the answer', async () => {
+  // A stand-in for the CLI.
+  async function withClaude(script: string, use: (dir: string) => Promise<void>) {
     const dir = mkdtempSync(join(tmpdir(), 'fake-claude-'));
-    writeFileSync(join(dir, 'claude'), `#!/bin/sh\ncat > /dev/null\ncat '${STREAM}'\n`, { mode: 0o755 });
+    writeFileSync(join(dir, 'claude'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
     const path = process.env.PATH;
     process.env.PATH = `${dir}:${path}`;
     try {
+      await use(dir);
+    } finally {
+      process.env.PATH = path;
+    }
+  }
+
+  it('runs claude, reports the tools and limits live and returns the answer', () =>
+    withClaude(`cat > /dev/null\ncat '${STREAM}'`, async (dir) => {
       const seen: string[] = [];
       const limits: LimitInfo[] = [];
       const reply = await callClaude(dir, O, (name) => ({ tool: (l) => seen.push(`${name}: ${l}`), limits: (i) => limits.push(i) }))(req('critic', { schema: {} }));
@@ -178,10 +186,25 @@ describe('callClaude', () => {
       expect(reply.run!.tokens.cacheRead).toBe(7027);
       expect(seen[2]).toContain('critic: Bash ls src');
       expect(limits).toHaveLength(1);
-    } finally {
-      process.env.PATH = path;
-    }
-  });
+    }));
+
+  it('gives stderr to a listener that wants it, so it does not write over the screen', () =>
+    withClaude(`echo warning >&2\ncat '${STREAM}'`, async (dir) => {
+      let stderr = '';
+      await callClaude(dir, O, () => ({ tool: () => {}, limits: () => {}, stderr: (t) => (stderr += t) }))(req('critic', { schema: {} }));
+      expect(stderr).toBe('warning\n');
+    }));
+
+  it('the signal ends a running call', () =>
+    withClaude("trap 'touch ended; exit 1' TERM\ntouch started\nwhile :; do sleep 0.05; done", async (dir) => {
+      const stop = new AbortController();
+      const call = callClaude(dir, { ...O, signal: stop.signal }, () => ({ tool: () => {}, limits: () => {} }))(req('critic'));
+      const failed = expect(call).rejects.toThrow('aborted');
+      await vi.waitFor(() => expect(existsSync(join(dir, 'started'))).toBe(true));
+      stop.abort();
+      await failed;
+      await vi.waitFor(() => expect(existsSync(join(dir, 'ended'))).toBe(true));
+    }));
 });
 
 function catchErr(fn: () => unknown): AgentError {

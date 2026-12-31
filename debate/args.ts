@@ -13,6 +13,8 @@ Options:
                              wins over the profile.
   --security-effort <level>  Effort for reviewer-security and /security-review;
                              wins over --effort.
+  --plain                    Text output instead of the full-screen terminal; also
+                             used when the input or output is not a terminal.
   -h, --help                 This help.`;
 
 export type Cli = { help: true } | { help: false; plan: string; profile?: string; effort?: Effort; securityEffort?: Effort };
@@ -24,7 +26,7 @@ export function parseCli(argv: string[]): Cli {
     parsed = parseArgs({
       args: argv,
       allowPositionals: true,
-      options: { profile: { type: 'string' }, effort: { type: 'string' }, 'security-effort': { type: 'string' }, help: { type: 'boolean', short: 'h' } },
+      options: { profile: { type: 'string' }, effort: { type: 'string' }, 'security-effort': { type: 'string' }, plain: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
     });
   } catch {
     throw new Error('Unknown option, or an option without a value.');

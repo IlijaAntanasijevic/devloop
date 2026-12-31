@@ -26,7 +26,8 @@ const TOOLS = {
 const COMMAND_ALLOW = [...READ, 'Bash(git diff *)', 'Bash(git log *)', 'Bash(git status *)', 'Bash(git show *)'];
 
 // `effortAll` (--effort) replaces the profile's effort for every agent; `securityEffort` (--security-effort) wins over both for the security passes.
-export type CliOptions = { pluginDir: string; effortAll?: Effort; securityEffort?: Effort };
+// `signal` ends the calls still running when the debate is over.
+export type CliOptions = { pluginDir: string; effortAll?: Effort; securityEffort?: Effort; signal?: AbortSignal };
 
 // Both security passes: the reviewer agent and the bundled command.
 const isSecurity = (req: AgentCall) => req.name === 'reviewer-security' || req.name === '/security-review';
@@ -93,9 +94,11 @@ export function callClaude(root: string, o: CliOptions, on: (name: string) => Li
   return (req: AgentCall): Promise<AgentReply> =>
     new Promise((resolve, reject) => {
       // The prompt goes through stdin: skills and diff are too long for an argument.
-      const child = spawn('claude', cliArgs(req, o), { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] });
-      const events = eventReader(root, on(req.name));
-      child.stdout.setEncoding('utf8').on('data', (d: string) => events.feed(d));
+      const listener = on(req.name);
+      const child = spawn('claude', cliArgs(req, o), { cwd: root, signal: o.signal, stdio: ['pipe', 'pipe', listener.stderr ? 'pipe' : 'inherit'] });
+      const events = eventReader(root, listener);
+      child.stderr?.setEncoding('utf8').on('data', (d: string) => listener.stderr!(d));
+      child.stdout!.setEncoding('utf8').on('data', (d: string) => events.feed(d));
       child.on('error', reject);
       child.on('close', (exitCode) => {
         try {
@@ -105,7 +108,7 @@ export function callClaude(root: string, o: CliOptions, on: (name: string) => Li
         }
       });
       // A claude that ends before it reads the prompt is reported by its exit code.
-      child.stdin.on('error', () => {});
-      child.stdin.end(req.prompt);
+      child.stdin!.on('error', () => {});
+      child.stdin!.end(req.prompt);
     });
 }

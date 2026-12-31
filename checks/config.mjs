@@ -4,6 +4,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+// Older Node leaves import.meta.main undefined, so every check and guard that uses this file would do nothing and pass.
+// Exit 2 is the code that also blocks in a Claude hook.
+if (import.meta.main === undefined) {
+  console.error(`devloop needs Node 24.2 or newer; this is ${process.version}.`);
+  process.exit(2);
+}
+
 export const CONFIG_FILE = '.claude/devloop.json';
 
 export const DEFAULTS = {
@@ -25,7 +32,7 @@ export const DEFAULTS = {
   debate: {
     maxRounds: 3,
     budgetStepUsd: 30,
-    profile: 'max',
+    profile: 'balanced',
     // `command` is for /code-review and /security-review.
     profiles: {
       economy: {

@@ -1,14 +1,58 @@
 # devloop
 
-A Claude Code plugin for any project: a debate loop (implementer, critic, two reviewers, judge), a pentest agent and git protection of the main branch.
+devloop helps with spec-driven development. You write down what a branch must do, and a team of Claude agents implements it, argues about it and reviews it until it matches that text. It is a terminal command and a Claude Code plugin, for any project in a git repo.
+
+**What you get**
+
+- **The spec comes first.** The plan of a branch lists the rules, the acceptance criteria and the paths. Every agent works from the same plan, not from a chat that gets longer and longer.
+- **More than one opinion.** The implementer writes the code and the critic attacks it. A security and an architecture reviewer look at it from their own angle, and a judge decides about their findings. `/code-review` and `/security-review` run at the end.
+- **You decide.** When the plan does not say something, the agents ask you, with a recommendation and the consequences. They never commit, push or merge.
+- **Your tests have the last word.** A debate does not end as done while the project's `verify` command fails.
+- **Less waiting and babysitting.** You can pause and resume. When the 5-hour usage limit is reached, the debate waits for the reset and continues the same step.
+- **Known cost.** Three profiles choose the models. The screen shows the estimated cost and the limits, and `devloop stats` shows which agent spent what.
+- **A protected main branch.** Hooks block commits and pushes to it, and checks cover commit messages, branch names, pinned CI actions and destructive SQL migrations.
+
+**How one branch goes**
+
+1. Write the plan, for example `docs/plans/feat/invoice-export.md`:
+
+   ```markdown
+   # Export invoices to CSV
+
+   ## Rules
+   - Only the owner of an account can export its invoices.
+
+   ## Acceptance criteria
+   - The file has one row per invoice, with the number, date and total.
+   - Another account gets a 404.
+
+   ## Paths
+   - src/invoices/
+   ```
+
+2. On the feature branch run `devloop`, choose the plan and the profile, and start the debate.
+3. Answer the questions, mostly in the first round.
+4. Read the report, check the changes, and commit them yourself. devloop suggests the commit message.
+
+**Before you start**
+
+- You need Claude Code, installed and signed in, Node 24.2 or newer, and a git repo with a command that runs its tests.
+- devloop starts your own `claude` program. It does not read or store your sign-in.
+- A debate can use a large part of your usage limit. Start with a small branch.
+- The agents can be wrong together, so look at the changes before you merge.
+- It is developed and tried on macOS. Windows is not tested yet.
+
+**What comes next:** branch plans with all questions before the debate, and a project from zero, from your idea to the business logic, architecture, design, roadmap and first plan. Neither is built yet; see the [plan](docs/IMPLEMENTATION_PLAN.md).
 
 ## Installation
 
-Once, for the `devloop` command (Node 24 or newer):
+Once, for the `devloop` command (Node 24.2 or newer):
 
 ```bash
 cd ~/Documents/devloop && npm install && npm link
 ```
+
+`npm install` also builds the command into `dist/`. Run it again after every update of devloop; `npm run build` is enough when only the code changed.
 
 In a project, so that the skills, agents and hooks also work in that project's ordinary Claude sessions:
 
@@ -23,17 +67,31 @@ After the installation, in a Claude session of the project: `/devloop:init`.
 
 ## Commands
 
+- `devloop`: the full-screen terminal (below).
 - `/devloop:init`: looks the project over, asks for the config values and writes `.claude/devloop.json`, copies the checks into `tools/checks/` and the git hooks into `.githooks/`, and optionally a CI workflow and `tools/verify.sh`. Only the owner starts it, the first time and after a new version of the plugin; for a file that differs it shows the difference and asks.
 - `/devloop:new-skill`: a new project skill (rules, checklist, typical mistakes, example, evals and `trigger.json`) through skill-creator, which must be installed; adds it to the skill map after a confirmation.
-- `devloop debate [options] <plan.md>`: the debate loop for the current feature branch, from the project folder. The plan is markdown with the sections from `plan.sections`; the lines in the paths section are `- path`. The state and the report are in `<debate.dir>/<branch>/`; the report is pasted into the PR. After a finished debate it prints a suggested commit message and the next steps.
+- `devloop debate [options] <plan.md>`: the debate loop for the current feature branch, from the project folder. In a terminal it opens the settings for that plan; in a script or a pipe it prints plain text. The plan is markdown with the sections from `plan.sections`; the lines in the paths section are `- path`. The state and the report are in `<debate.dir>/<branch>/`; the report is pasted into the PR. After a finished debate it prints a suggested commit message and the next steps.
   - `--profile <name>`: `economy`, `balanced` or `max` (below); also changes the profile of a resumed debate.
   - `--effort <level>`: effort for every agent in this run (`low`, `medium`, `high`, `xhigh`, `max`); wins over the profile.
   - `--security-effort <level>`: effort for `reviewer-security` and `/security-review`; wins over `--effort`.
+  - `--plain`: plain text also in a terminal.
   - `--help`: the options.
 - `devloop check` and `devloop verify`: the project's quick and full command. The exit code decides: one line after a pass; after a failure the unchanged end of the output and the path to the full log in `<debate.dir>/<branch>/logs/`.
 - `devloop stats [branch]`: cost, tokens and time per agent of a debate, and which commands put the most into the context.
 - `devloop pentest`: an interactive pentest agent against a target from the lists `pentest.hosts` and `pentest.suffixes`.
 - `devloop init status|copy [--ci] [--replace a,b]` and `devloop config merge < patch.json`: the mechanics of init and new-skill; the skills call them.
+
+## The terminal
+
+`devloop` takes over the window and gives it back on exit, also after an error.
+
+- **First screen**: resume the saved debate or start a new one, last report, memory, config, help. If a debate cannot start in this project, it says why.
+- **Settings**, before every run: the plan (every markdown file with the plan's sections is offered), profile, model and effort per agent, the cost step and keep-awake. The last choice is kept in `<debate.dir>/setup.json`; command line options win over it.
+- **Run**: the phases, what every agent does now, finished steps, cost and usage limits. `p` finishes the current step, saves and stops; `v` shows everything the agent does; `?` is the help. `ctrl+c` stops at once, and the interrupted step is repeated after a resume.
+- **Questions**: an arrow, number or letter picks an answer and enter sends it. Nothing is picked in advance.
+- **Memory** only shows the notes from `~/.devloop/memory/` and `.claude/devloop/memory/`; the agents do not read them yet.
+
+It works without colors (`NO_COLOR`) and in narrow windows.
 
 ## How a debate runs
 
@@ -41,7 +99,7 @@ After the installation, in a Claude session of the project: `/devloop:init`.
 - **Light start.** An agent gets only the tools it needs, and none of your personal settings or connections.
 - **Profiles** (model and effort):
 
-  | Agent | `economy` | `balanced` | `max` (default) |
+  | Agent | `economy` | `balanced` (default) | `max` |
   |---|---|---|---|
   | implementer | sonnet, medium | sonnet, high | opus, xhigh |
   | critic | sonnet, high | opus, high | opus, xhigh |
@@ -62,7 +120,7 @@ Every field is optional. Process values have defaults; project values have none 
 
 | Field | Default | Meaning |
 |---|---|---|
-| `mainBranch` | `main` | The main branch: no commits and pushes to it, the diff is against it |
+| `mainBranch` | `main` | The main branch: no commits and pushes to it. The diff is against it, local or on origin, whichever is newer |
 | `verify` | none | The command for the build, lint and tests; the debate does not start without it |
 | `check` | none | A quick command for the implementer while it works; without it, `verify` |
 | `docs.rules` | none | Files with the project's rules; without them the agents rely on `CLAUDE.md` |
@@ -73,12 +131,12 @@ Every field is optional. Process values have defaults; project values have none 
 | `skills.base` | implementer: `devloop:code-quality`; critic: `devloop:security-privacy` and `devloop:code-quality`; reviewer-security: `devloop:security-privacy`; reviewer-arch: `devloop:quality-ops` and `devloop:code-quality` | Skills an agent always gets |
 | `skills.byPath` | none | `[{ "pattern": "<regex>", "skills": [...] }]`: the implementer and the critic get skills by the paths in the plan and the diff |
 | `debate.maxRounds`, `debate.budgetStepUsd` | `3`, `30` | Rounds per phase before the owner is asked; the cost step after which the script asks "Continue?" |
-| `debate.profile` | `max` | The profile when `--profile` is not given |
+| `debate.profile` | `balanced` | The profile when `--profile` is not given |
 | `debate.profiles` | the table above | `{ "balanced": { "critic": { "model": "opus", "effort": "xhigh" } } }` changes one value; `command` is for `/code-review` and `/security-review` |
 | `debate.keepAwake` | `true` | Keep the computer awake during a debate |
 | `debate.dir` | `.debate` | The folder for the state and the report; goes into `.gitignore` |
 | `debate.diffExclude` | lock files and generated EF Core and TanStack Router files | Globs of generated files left out of the diff the agents get; your list replaces the default one |
-| `git.commitTypes`, `git.branch` | 10 Conventional Commits types; `feat\|fix\|chore/<area>-<description>` | The form of a commit message and a branch name |
+| `git.commitTypes`, `git.branch` | 10 Conventional Commits types; `feat\|fix\|chore/<area>-<description>` | The form of a commit message and a branch name. `[]` and `""` turn the check off, for a project with its own form |
 | `git.hooksPath` | `.githooks` | The only allowed value for `core.hooksPath` |
 | `pentest.hosts`, `pentest.suffixes` | localhost, 127.0.0.1, [::1]; `.localhost` | Allowed pentest targets; never production |
 | `pentest.reports`, `pentest.effort` | `docs/pentest`; `xhigh` | The only folder the pentest agent writes to; the agent's effort |
@@ -95,7 +153,7 @@ A skill from the plugin is written `devloop:<name>`, a project skill by its bare
 - `githooks/`: `commit-msg`, `pre-commit`, `pre-push`; init copies them into the project's `.githooks/`.
 - `ci/`: the GitHub workflows `devloop.yml` (pinned actions, commits, branch name) and `devloop-migrations.yml`; init copies them into `.github/workflows/` if you choose so.
 - `pentest/`: wrappers for curl, ZAP and nuclei; each checks the target before a request.
-- `debate/`: the debate loop script. `bin/devloop.mjs`: the command.
+- `debate/`: the debate loop script. `terminal/`: the full-screen terminal (Ink). `bin/devloop.mjs`: the command; it runs the built files from `dist/`.
 
 ## Tests
 

@@ -3,8 +3,8 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
-import { awakeCommand } from '../debate/awake.ts';
+import { describe, expect, it, vi } from 'vitest';
+import { awakeCommand, keepAwake } from '../debate/awake.ts';
 import { originHeadProblem } from '../debate/main.ts';
 import { riskyTopics } from '../debate/profile.ts';
 import { projectText, verifyBlock } from '../debate/prompts.ts';
@@ -127,6 +127,21 @@ describe('before a debate starts', () => {
   });
 });
 
+describe('the command without a terminal', () => {
+  it('prints the usage instead of opening the screens', () => {
+    const r = devloop(project({}));
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('Usage: devloop | devloop debate');
+  });
+
+  it('a debate asks in plain text, also without --plain', () => {
+    const dir = project({ verify: 'true' });
+    git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/heads/main');
+    write(dir, '.debate/feat/x-y/state.json', JSON.stringify({ phase: 'review', round: 2 }));
+    expect(devloop(dir, 'debate', 'plan.md').stdout).toContain('There is a started debate on branch feat/x-y (phase review, round 2).\n[r] resume, [f] start fresh: ');
+  });
+});
+
 describe('profile hint', () => {
   it.each([
     ['Users sign in with a password', ['sign-in']],
@@ -142,5 +157,13 @@ describe('keep-awake', () => {
     const win = awakeCommand('win32', 42)!;
     expect(Buffer.from(win.at(-1)!, 'base64').toString('utf16le')).toContain('Wait-Process -Id 42');
     expect(awakeCommand('linux', 42)).toBeNull();
+  });
+
+  it.runIf(process.platform === 'darwin')('ends with the debate, while devloop stays open', async () => {
+    const helpers = () => spawnSync('pgrep', ['-f', `caffeinate -i -w ${process.pid}`], { encoding: 'utf8' }).stdout.trim();
+    const letSleep = keepAwake(() => {});
+    await vi.waitFor(() => expect(helpers()).not.toBe(''));
+    letSleep();
+    await vi.waitFor(() => expect(helpers()).toBe(''));
   });
 });

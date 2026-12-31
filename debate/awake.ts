@@ -11,10 +11,11 @@ export function awakeCommand(platform: NodeJS.Platform, pid: number): string[] |
   return null;
 }
 
-export function keepAwake(warn: (line: string) => void) {
+// Returns what ends it before the process does.
+export function keepAwake(warn: (line: string) => void): () => void {
   const command = awakeCommand(process.platform, process.pid);
-  if (!command) return;
-  spawn(command[0], command.slice(1), { stdio: 'ignore', windowsHide: true })
-    .on('error', (e) => warn(`The computer may go to sleep during the debate: ${e.message}`))
-    .unref();
+  if (!command) return () => {};
+  const helper = spawn(command[0], command.slice(1), { stdio: 'ignore', windowsHide: true });
+  helper.on('error', (e) => warn(`The computer may go to sleep during the debate: ${e.message}`)).unref();
+  return () => helper.kill();
 }

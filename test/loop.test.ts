@@ -414,6 +414,44 @@ describe('resume from a saved state', () => {
     expect(r.calls).toEqual([]);
     expect(r.state.phase).toBe('stopped');
   });
+
+  it('a session cut off before its first answer starts again under a new id, with its skills', async () => {
+    const state = newState('PLAN', 'feat/x');
+    Object.assign(state, { phase: 'review' });
+    state.rounds.push({ phase: 'implementation', round: 1, implementer: impl(), verify: { ok: true, output: '' }, critic: review() }, { phase: 'review', round: 1, security: review() });
+    // Saved by the other reviewer while this one was still running.
+    state.sessions[`${ARCH}-review-1`] = { id: 'known-to-the-cli', started: false, costUsd: 0, skills: ['devloop:quality-ops', 'devloop:code-quality'] };
+    const r = await run({}, state);
+    const [arch] = named(r.calls, ARCH);
+    expect(arch).toMatchObject({ resume: false, sessionId: expect.stringMatching(/^id-/) });
+    expect(arch.prompt).toContain('<skill devloop:quality-ops>');
+    expect(named(r.calls, SEC)).toEqual([]);
+  });
+});
+
+describe('pause', () => {
+  async function paused(when: (events: string[]) => boolean) {
+    const h = makeDeps();
+    const state = newState('PLAN', 'feat/x');
+    const error = await runDebate(state, PATHS, { ...h.deps, paused: () => when(h.events) }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Pause);
+    return { ...h, state: h.saves.at(-1)! };
+  }
+
+  it('stops before the next step with the finished one saved', async () => {
+    const r = await paused((events) => events.includes('verify'));
+    expect(r.events).toEqual([`call:${IMPL}`, `call:${IMPL}`, 'verify']);
+    expect(r.state.rounds[0].verify).toBeDefined();
+    const next = await run({}, r.state);
+    expect(next.calls[0].key).toBe(CRITIC);
+    expect(next.state.phase).toBe('done');
+  });
+
+  it('waits for both parallel reviewers', async () => {
+    const r = await paused((events) => events.includes(`call:${SEC}`));
+    expect(r.events).toContain(`call:${ARCH}`);
+    expect(r.state.rounds.at(-1)).toMatchObject({ phase: 'review', security: {}, arch: {} });
+  });
 });
 
 describe('agent questions', () => {
@@ -562,6 +600,13 @@ describe('next step after a done debate', () => {
     const h = makeDeps({ agents: { [IMPL]: [msg('add(debate): x')] } });
     expect((await commitMessage(done(), h.deps, { ...DEFAULTS.git, commitTypes: ['add', 'drop'] })).error).toBeNull();
     expect(named(h.calls, IMPL)[0].prompt).toContain('a type from: add, drop');
+  });
+
+  it('without commit types it follows the project and accepts its form', async () => {
+    const h = makeDeps({ agents: { [IMPL]: [msg('Show <1m for short workouts')] } });
+    expect((await commitMessage(done(), h.deps, { ...DEFAULTS.git, commitTypes: [] })).error).toBeNull();
+    expect(named(h.calls, IMPL)[0].prompt).toContain('the form that the project rules and `git log` use');
+    expect(named(h.calls, IMPL)[0].prompt).not.toContain('Conventional Commits');
   });
 
   it('prints the commit command; with owner answers the decisions come first, rules and plan included', () => {

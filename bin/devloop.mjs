@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// devloop                                           full-screen terminal: start, resume, last report, config, help
 // devloop debate [options] <plan.md>                debate loop for the current feature branch, from inside the project; --help lists the options
 // devloop check | devloop verify                    the project's quick and full check: one line after a pass, the end of the output after a failure
 // devloop stats [branch]                            cost, tokens and time per agent of a debate
@@ -6,6 +7,7 @@
 // devloop init status|copy [--ci] [--replace a,b]   files /devloop:init copies into the project
 // devloop config merge < patch.json                 merges a checked patch into .claude/devloop.json
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadConfig, projectRoot } from '../checks/config.mjs';
@@ -33,14 +35,26 @@ async function setup() {
   return arg === 'status' ? status(root, projectRoot(), opts) : copy(root, projectRoot(), opts);
 }
 
-if (cmd === 'debate') {
-  const { debate } = await import('../debate/main.ts');
+// Node runs no .tsx, and no .ts inside node_modules, so these commands are built by `npm install`.
+async function built(name) {
+  if (existsSync(`${root}/dist/${name}.js`)) return import(`../dist/${name}.js`);
+  console.error(`devloop is not built yet. Run this once:\n  cd "${root}" && npm install`);
+  process.exit(1);
+}
+
+const isTerminal = process.stdin.isTTY && process.stdout.isTTY;
+
+if (isTerminal && (!cmd || (cmd === 'debate' && !args.includes('--plain')))) {
+  const { app } = await built('app');
+  process.exit(await app(cmd ? args : null, root));
+} else if (cmd === 'debate') {
+  const { debate } = await built('main');
   process.exit(await debate(args, root));
 } else if (cmd === 'check' || cmd === 'verify') {
-  const { check } = await import('../debate/main.ts');
+  const { check } = await built('main');
   process.exit(await check(cmd));
 } else if (cmd === 'stats') {
-  const { stats } = await import('../debate/main.ts');
+  const { stats } = await built('main');
   process.exit(await stats(arg));
 } else if (cmd === 'pentest') {
   // The agent learns where the wrappers are; pentest-guard lets its Bash run only those files.
@@ -55,6 +69,6 @@ if (cmd === 'debate') {
     process.exit(1);
   }
 } else {
-  console.error('Usage: devloop debate [options] <plan.md> | devloop check | devloop verify | devloop stats [branch] | devloop pentest | devloop init status|copy [--ci] [--replace a,b] | devloop config merge < patch.json');
+  console.error('Usage: devloop | devloop debate [options] <plan.md> | devloop check | devloop verify | devloop stats [branch] | devloop pentest | devloop init status|copy [--ci] [--replace a,b] | devloop config merge < patch.json');
   process.exit(1);
 }

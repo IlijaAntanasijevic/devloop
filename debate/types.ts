@@ -84,6 +84,8 @@ export type State = {
   agents: Profile;
   switched?: { round: number; from: string };
   branch: string;
+  // Where the plan was read from, for the next steps after a done debate.
+  planPath?: string;
   phase: Phase;
   round: number;
   // Session per agent, phase and round: the latest cumulative cost the CLI reported, skills and owner answers already sent.
@@ -109,6 +111,8 @@ export type Deps = {
   // The latest usage limits the CLI reported; empty before the first call.
   limits(): Limits;
   waitUntil(at: number, why: string): Promise<void>;
+  // The owner asked for a pause; read before every step.
+  paused?(): boolean;
   newId(): string;
   save(state: State): Promise<void>;
   log(line: string): void;
