@@ -6,7 +6,7 @@ devloop helps with spec-driven development. You write down what a branch must do
 
 - **The spec comes first.** The plan of a branch lists the rules, the acceptance criteria and the paths. Every agent works from the same plan, not from a chat that gets longer and longer.
 - **More than one opinion.** The implementer writes the code and the critic attacks it. A security and an architecture reviewer look at it from their own angle, and a judge decides about their findings. `/code-review` and `/security-review` run at the end.
-- **You decide.** When the plan does not say something, the agents ask you, with a recommendation and the consequences. They never commit, push or merge.
+- **You decide, mostly before the work starts.** devloop plans the branch with you and asks what would stop the agents later, with a recommendation and the consequences. You can ask back, or answer later while the work goes on. The agents never commit, push or merge.
 - **Your tests have the last word.** A debate does not end as done while the project's `verify` command fails.
 - **Less waiting and babysitting.** You can pause and resume. When the 5-hour usage limit is reached, the debate waits for the reset and continues the same step.
 - **Known cost.** Three profiles choose the models. The screen shows the estimated cost and the limits, and `devloop stats` shows which agent spent what.
@@ -14,7 +14,7 @@ devloop helps with spec-driven development. You write down what a branch must do
 
 **How one branch goes**
 
-1. Write the plan, for example `docs/plans/feat/invoice-export.md`:
+1. Run `devloop`, choose **New plan** and a branch of your roadmap, or describe the task. Two agents look for everything the plan leaves open and ask you, and then you accept the plan. It is a file like this one, and you can also write it by hand, for example `docs/plans/feat/invoice-export.md`:
 
    ```markdown
    # Export invoices to CSV
@@ -28,10 +28,14 @@ devloop helps with spec-driven development. You write down what a branch must do
 
    ## Paths
    - src/invoices/
+
+   ## Decisions
+   - Which separator? Semicolon, because the users open the file in Excel.
+   - Q-3 How many rows at most? Open, for now: 10,000 (by the recommendation) (docs/QUESTIONS.md)
    ```
 
-2. On the feature branch run `devloop`, choose the plan and the profile, and start the debate.
-3. Answer the questions, mostly in the first round.
+2. devloop offers to create the branch. Choose the profile and start the debate.
+3. Answer the few questions that are left.
 4. Read the report, check the changes, and commit them yourself. devloop suggests the commit message.
 
 **Before you start**
@@ -42,7 +46,7 @@ devloop helps with spec-driven development. You write down what a branch must do
 - The agents can be wrong together, so look at the changes before you merge.
 - It is developed and tried on macOS. Windows is not tested yet.
 
-**What comes next:** branch plans with all questions before the debate, and a project from zero, from your idea to the business logic, architecture, design, roadmap and first plan. Neither is built yet; see the [plan](docs/IMPLEMENTATION_PLAN.md).
+**What comes next:** a project from zero, from your idea to the business logic, architecture, design, roadmap and first plan. It is not built yet; see the [plan](docs/IMPLEMENTATION_PLAN.md).
 
 ## Installation
 
@@ -69,6 +73,7 @@ After the installation, in a Claude session of the project: `/devloop:init`.
 
 - `devloop`: the full-screen terminal (below).
 - `/devloop:init`: looks the project over, asks for the config values and writes `.claude/devloop.json`, copies the checks into `tools/checks/` and the git hooks into `.githooks/`, and optionally a CI workflow and `tools/verify.sh`. Only the owner starts it, the first time and after a new version of the plugin; for a file that differs it shows the difference and asks.
+- `/devloop:plan`: plans one branch in an ordinary Claude session, the same as "New plan" on the first screen.
 - `/devloop:new-skill`: a new project skill (rules, checklist, typical mistakes, example, evals and `trigger.json`) through skill-creator, which must be installed; adds it to the skill map after a confirmation.
 - `devloop debate [options] <plan.md>`: the debate loop for the current feature branch, from the project folder. In a terminal it opens the settings for that plan; in a script or a pipe it prints plain text. The plan is markdown with the sections from `plan.sections`; the lines in the paths section are `- path`. The state and the report are in `<debate.dir>/<branch>/`; the report is pasted into the PR. After a finished debate it prints a suggested commit message and the next steps.
   - `--profile <name>`: `economy`, `balanced` or `max` (below); also changes the profile of a resumed debate.
@@ -77,7 +82,8 @@ After the installation, in a Claude session of the project: `/devloop:init`.
   - `--plain`: plain text also in a terminal.
   - `--help`: the options.
 - `devloop check` and `devloop verify`: the project's quick and full command. The exit code decides: one line after a pass; after a failure the unchanged end of the output and the path to the full log in `<debate.dir>/<branch>/logs/`.
-- `devloop stats [branch]`: cost, tokens and time per agent of a debate, and which commands put the most into the context.
+- `devloop stats [branch]`: cost, tokens, time per agent and the number of questions, of the planning and of the debate, and which commands put the most into the context.
+- `devloop plan check <plan.md>`: whether the debate can read a plan, which skills its paths bring and which open question still blocks it; `/devloop:plan` uses it.
 - `devloop pentest`: an interactive pentest agent against a target from the lists `pentest.hosts` and `pentest.suffixes`.
 - `devloop init status|copy [--ci] [--replace a,b]` and `devloop config merge < patch.json`: the mechanics of init and new-skill; the skills call them.
 
@@ -85,13 +91,31 @@ After the installation, in a Claude session of the project: `/devloop:init`.
 
 `devloop` takes over the window and gives it back on exit, also after an error.
 
-- **First screen**: resume the saved debate or start a new one, last report, memory, config, help. If a debate cannot start in this project, it says why.
-- **Settings**, before every run: the plan (every markdown file with the plan's sections is offered), profile, model and effort per agent, the cost step and keep-awake. The last choice is kept in `<debate.dir>/setup.json`; command line options win over it.
-- **Run**: the phases, what every agent does now, finished steps, cost and usage limits. `p` finishes the current step, saves and stops; `v` shows everything the agent does; `?` is the help. `ctrl+c` stops at once, and the interrupted step is repeated after a resume.
-- **Questions**: an arrow, number or letter picks an answer and enter sends it. Nothing is picked in advance.
+- **First screen**: resume the saved debate or start a new one, a new or unfinished plan, open questions, last report, memory, config, help. If a debate cannot start in this project, it says why; planning also works on the main branch.
+- **Settings**, before every run: the plan (every markdown file with the plan's sections is offered), profile, model and effort per agent, the cost step, keep-awake and what happens with your questions while you are away. The last choice is kept in `<debate.dir>/setup.json`; command line options win over it.
+- **Run**: the phases, what every agent does now, finished steps, cost and usage limits. `p` finishes the current step, saves and stops; `v` shows everything the agent does; `w` says that you go away; `?` is the help. `ctrl+c` stops at once, and the interrupted step is repeated after a resume.
+- **Questions**: an arrow, number or letter picks an answer and enter sends it. Nothing is picked in advance. `o` is your own answer, `a` asks the agent back and `l` answers later.
 - **Memory** only shows the notes from `~/.devloop/memory/` and `.claude/devloop/memory/`; the agents do not read them yet.
 
 It works without colors (`NO_COLOR`) and in narrow windows.
+
+## How a branch is planned
+
+1. **Roadmap.** `ROADMAP.md` (`docs.roadmap`) is read by its form: a `## ` heading is a phase, and a branch is its name in backticks at the start of a table row or a list item. "New plan" offers the first branch without a plan, or a task you describe.
+2. **Shared decisions**, with the first plan of a phase: what all its branches must do in the same way. Product rules go to `docs/rules/<area>.md`, technical decisions to a new record in `docs/adr/` (or the project's own folder), after you have read them.
+3. **Draft and questions.** The planner writes the draft. The implementer goes through it as if it were writing the code, and then the critic attacks it. Both only read, and return questions.
+4. **Plan.** You read the whole plan and accept it or write what to change. It is `docs/plans/<branch>.md`, with your answers under `Decisions` and the commit it was written on. The debate gives it to every agent, and the first step of the debate asks only what is still open.
+5. **An older plan** is compared with the code before its debate, if something changed since that commit.
+
+Planning uses Opus with high effort in every profile (`plan.model`, `plan.effort`, or on the screen).
+
+### Questions you answer later
+
+- They go to `docs/QUESTIONS.md`, one part per question. For now the recommendation holds, or that part is left out; you choose once per project or every time (`questions.later`).
+- For access, personal data, payments and deleting data the strictest variant holds, and the report says NOT READY FOR A PR until you answer.
+- A question that blocks the work cannot be postponed to the end: a plan stays unfinished and a debate pauses. The questions you did answer are kept.
+- In the code a comment marks every place that rests on an open question: `temporary: Q-3, see docs/QUESTIONS.md`.
+- Answer on the first screen or after `Answer:` in the file. If the code already does what you answered, only the comments go away. Otherwise devloop shows what changes and, after your yes, runs a short debate with the implementer, verify and the critic, plus the security reviewer for a sensitive question. For a merged branch it adds a new branch to the roadmap.
 
 ## How a debate runs
 
@@ -127,7 +151,11 @@ Every field is optional. Process values have defaults; project values have none 
 | `docs.protections` | none | The protection table (every row has a test, lint, ADR or ops checklist) |
 | `docs.adr` | none | The folder with ADRs |
 | `docs.locked` | none | Paths the implementer does not change |
+| `docs.roadmap` | `ROADMAP.md` | The file with the phases and branches for "New plan" |
 | `plan.sections`, `plan.paths` | `Rules`, `Acceptance criteria`, `Paths`; `Paths` | The plan's required sections and the section with paths; a heading matches by its first word |
+| `plan.model`, `plan.effort` | `opus`, `high` | For every agent that plans a branch, in every profile |
+| `language.documents`, `language.questions` | none | The language of plans and rules, and of the questions the agents ask you; asked with the first plan |
+| `questions.later` | none | What "answer later" does: `recommendation`, `leave-out`, or ask every time |
 | `skills.base` | implementer: `devloop:code-quality`; critic: `devloop:security-privacy` and `devloop:code-quality`; reviewer-security: `devloop:security-privacy`; reviewer-arch: `devloop:quality-ops` and `devloop:code-quality` | Skills an agent always gets |
 | `skills.byPath` | none | `[{ "pattern": "<regex>", "skills": [...] }]`: the implementer and the critic get skills by the paths in the plan and the diff |
 | `debate.maxRounds`, `debate.budgetStepUsd` | `3`, `30` | Rounds per phase before the owner is asked; the cost step after which the script asks "Continue?" |
@@ -146,14 +174,14 @@ A skill from the plugin is written `devloop:<name>`, a project skill by its bare
 
 ## What is in the plugin
 
-- `agents/`: `devloop:implementer`, `critic`, `reviewer-security`, `reviewer-arch`, `judge`, `pentest`.
-- `skills/`: `init` and `new-skill` (the format of a project skill is in `new-skill/references/format.md`); `security-privacy`, `quality-ops` and `code-quality`, general rules with standard IDs (OWASP API Top 10 2023, ASVS 5.0, GDPR and ZZPL, OWASP CI/CD Top 10, OpenSSF Scorecard, 12-Factor, WCAG 2.2), each with evals and `trigger.json`. The project's rules come first. `init/`: the mechanics of init and new-skill (copies and writing the config).
+- `agents/`: `devloop:implementer`, `critic`, `reviewer-security`, `reviewer-arch`, `judge`, `planner`, `pentest`.
+- `skills/`: `plan` (its `references/planning.md` is the one text about planning, for the terminal too); `init` and `new-skill` (the format of a project skill is in `new-skill/references/format.md`); `security-privacy`, `quality-ops` and `code-quality`, general rules with standard IDs (OWASP API Top 10 2023, ASVS 5.0, GDPR and ZZPL, OWASP CI/CD Top 10, OpenSSF Scorecard, 12-Factor, WCAG 2.2), each with evals and `trigger.json`. The project's rules come first. `init/`: the mechanics of init and new-skill (copies and writing the config).
 - `hooks/`: git-guard (every session, also without a config) and pentest-guard (only `devloop:pentest`).
 - `checks/`: `config.mjs` (the only reader of the config) and the checks `commits`, `actions-pinned`, `migrations`; init copies them into the project's `tools/checks/`, so they work in CI without the plugin.
 - `githooks/`: `commit-msg`, `pre-commit`, `pre-push`; init copies them into the project's `.githooks/`.
 - `ci/`: the GitHub workflows `devloop.yml` (pinned actions, commits, branch name) and `devloop-migrations.yml`; init copies them into `.github/workflows/` if you choose so.
 - `pentest/`: wrappers for curl, ZAP and nuclei; each checks the target before a request.
-- `debate/`: the debate loop script. `terminal/`: the full-screen terminal (Ink). `bin/devloop.mjs`: the command; it runs the built files from `dist/`.
+- `plan/`: planning, open questions and the roadmap. `debate/`: the debate loop script. `terminal/`: the full-screen terminal (Ink). `bin/devloop.mjs`: the command; it runs the built files from `dist/`.
 
 ## Tests
 

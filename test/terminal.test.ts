@@ -1,7 +1,7 @@
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { terminal } from '../debate/terminal.ts';
-import { question } from './harness.ts';
+import { blocks, question, waits } from './harness.ts';
 
 function setup() {
   const input = new PassThrough();
@@ -59,6 +59,41 @@ describe('terminal', () => {
     const stop = t.answer('judge', question('Q3'), 1, 1);
     await type('s');
     expect(await stop).toBeNull();
+    t.close();
+  });
+
+  it("'a' asks back and 'l' answers later; the script's own questions have neither", async () => {
+    const { t, type, out } = setup();
+    const back = t.answer('critic', waits('Q1', { sensitive: 'access', strictest: 'nobody' }), 1, 1, ['You: earlier?']);
+    await type('a');
+    await type('why?');
+    expect(await back).toEqual({ ask: 'why?' });
+    expect(out()).toContain('Does not block: can wait. Sensitive: access. Until you answer: nobody.');
+    expect(out()).toContain('You: earlier?');
+    const later = t.answer('critic', blocks('Q2'), 1, 1);
+    await type('l');
+    expect(await later).toEqual({ later: true });
+    const own = t.answer('devloop', question('Q3'), 1, 1);
+    await type('a');
+    await type('l');
+    await type('1');
+    expect(await own).toBe('A: option a');
+    t.close();
+  });
+
+  it('a whole text is accepted, changed in own words or stopped', async () => {
+    const { t, type, out } = setup();
+    const change = t.confirm('Plan', '## Rules');
+    await type('c');
+    await type('shorter');
+    expect(await change).toBe('shorter');
+    const yes = t.confirm('Plan', '## Rules');
+    await type('y');
+    expect(await yes).toBe(true);
+    const stop = t.confirm('Plan', '## Rules');
+    await type('s');
+    expect(await stop).toBeNull();
+    expect(out()).toContain('Plan\n\n## Rules');
     t.close();
   });
 

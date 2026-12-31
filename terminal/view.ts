@@ -1,9 +1,11 @@
 // What the run screen shows: the full-screen side of the debate's Ui, kept outside React because the loop writes to it.
 import { clean } from '../debate/events.ts';
-import type { Ui } from '../debate/main.ts';
-import { sleepUntil } from '../debate/terminal.ts';
+import type { Ui } from '../debate/project.ts';
+import { LATER, marks, sleepUntil } from '../debate/terminal.ts';
 import { Pause } from '../debate/types.ts';
-import type { ImplementerOutput, Judgement, Limits, Review, State, VerifyResult } from '../debate/types.ts';
+import type { ImplementerOutput, Judgement, Limits, Review, State, VerifyResult, Way } from '../debate/types.ts';
+import { markdownLines } from './pages.ts';
+import type { TextLine } from './pages.ts';
 
 export type Entry = { kind: 'tool' | 'input' | 'result' | 'text'; text: string };
 // One agent call or check; a task without `ms` still runs. A `note` is a message of the script itself.
@@ -12,9 +14,13 @@ export type Prompt = {
   id: number;
   title: string;
   question: string;
+  // A whole text to read instead of a question.
+  text?: TextLine[];
+  // Under the question: why it can or cannot wait, and what was asked back.
+  about?: string[];
   options: { key: string; label: string; detail?: string }[];
-  // The key of the option that takes the owner's own words.
-  own?: string;
+  // The keys of the options that take the owner's own words.
+  own?: string[];
   done(key: string, own?: string): void;
 };
 
@@ -35,13 +41,23 @@ export function summary(output: unknown, changed: number): string {
 
 export type Mark = 'done' | 'now' | 'todo';
 export function phases(s: State): { label: string; mark: Mark }[] {
+  const marked = (labels: string[], at: number) => labels.map((label, i) => ({ label, mark: (i < at ? 'done' : i === at ? 'now' : 'todo') as Mark }));
+  if (s.planning) {
+    const { job, done, shared } = s.planning;
+    if (job !== 'new') return marked([job === 'compare' ? 'Compare' : 'Late answer'], s.phase === 'done' ? 1 : 0);
+    const steps = [...(shared ? [['Shared', 'shared']] : []), ['Draft', 'draft'], ['Questions', 'critic'], ['Plan', 'accept']];
+    const at = steps.findIndex(([, step]) => !done.includes(step));
+    return marked(steps.map(([label]) => label), s.phase === 'done' || at < 0 ? steps.length : at);
+  }
   const log = s.rounds.find((r) => r.phase === s.phase && r.round === s.round);
   // Within a round the critic comes after verify.
-  const at = { implementation: log?.verify ? 1 : 0, review: 2, tools: 3, done: 4, stopped: -1 }[s.phase];
-  return ['Implement', 'Critique', 'Review', 'Checks'].map((label, i) => ({ label, mark: i < at ? 'done' : i === at ? 'now' : 'todo' }));
+  if (s.phase === 'late') return marked(['Late answer', 'Critique'], log?.verify ? 1 : 0);
+  const at = { planning: 0, implementation: log?.verify ? 1 : 0, review: 2, tools: 3, done: 4, stopped: -1 }[s.phase];
+  return marked(['Implement', 'Critique', 'Review', 'Checks'], at);
 }
 
-export function runView() {
+// `away` is what the owner chose before the start: how the work goes on without them.
+export function runView(away?: Way) {
   const subscribers = new Set<() => void>();
   let version = 0;
   let ids = 0;
@@ -57,6 +73,16 @@ export function runView() {
     prompts: [] as Prompt[],
     wait: undefined as { at: number; why: string } | undefined,
     pausing: false,
+    away,
+    // The project's remembered way, asked for when the switch goes on.
+    later: (): Way | '' => '',
+    async toggleAway() {
+      if (view.away) view.away = undefined;
+      else {
+        view.away = view.later() || (await prompt({ title: 'You go away', question: 'How does the work go on without an answer? A question that blocks still waits for you.', options: [{ key: 'r', label: 'by the recommendation' }, { key: 'o', label: 'leave that part out' }] }, (key): Way => (key === 'r' ? 'recommendation' : 'leave-out')));
+      }
+      changed();
+    },
     togglePause() {
       view.pausing = !view.pausing;
       changed();
@@ -113,23 +139,39 @@ export function runView() {
   const ui: Ui = {
     ask: (question, choices) =>
       prompt({ title: 'devloop asks', question: clean(question), options: Object.entries(choices).map(([key, label]) => ({ key, label })) }, (key) => key),
-    answer: (agent, q, n, total) =>
+    answer: (agent, q, n, total, talk = []) =>
       prompt(
         {
-          title: `${agent} asks, question ${n} of ${total}`,
+          title: total > 1 ? `${agent} asks, question ${n} of ${total}` : `${agent} asks`,
           question: clean(q.question),
+          about: [marks(q), ...talk].filter(Boolean).map(clean),
           options: [
             ...q.options.map((o, i) => ({ key: String(i + 1), label: clean(o.label), detail: clean(o.description) })),
             { key: 'o', label: 'other answer', detail: 'in your own words' },
-            { key: 's', label: 'stop the debate', detail: 'it cannot be resumed' },
+            ...(agent === 'devloop' ? [] : [{ key: 'a', label: 'ask back', detail: `${agent} answers, and this question stays open` }]),
+            ...(q.blocks === undefined ? [] : [{ key: 'l', label: 'answer later', detail: q.blocks ? LATER.yes : LATER.no }]),
+            view.state?.planning || !view.state ? { key: 's', label: 'stop', detail: 'what is finished stays saved' } : { key: 's', label: 'stop the debate', detail: 'it cannot be resumed' },
           ],
-          own: 'o',
+          own: ['o', 'a'],
         },
         (key, own) => {
           if (key === 's') return null;
+          if (key === 'l') return { later: true as const };
+          if (key === 'a') return { ask: own! };
           const o = q.options[Number(key) - 1];
           return own ?? `${o.label}: ${o.description}`;
         },
+      ),
+    confirm: (title, markdown) =>
+      prompt(
+        {
+          title,
+          question: '',
+          text: markdownLines(markdown),
+          options: [{ key: 'y', label: 'accept' }, { key: 'c', label: 'change', detail: 'write what to change' }, { key: 's', label: 'stop', detail: 'what is finished stays saved' }],
+          own: ['c'],
+        },
+        (key, own) => (key === 'y' ? true : key === 'c' ? own! : null),
       ),
     log(line) {
       // The status line of a step says what the screen already shows.
@@ -166,8 +208,10 @@ export function runView() {
     watch(deps, state) {
       view.state = state;
       view.limits = deps.limits;
+      view.later = deps.questions.later;
       return {
         ...deps,
+        away: () => view.away,
         paused: () => view.pausing,
         callAgent: (req) => track(req.name, true, () => deps.callAgent(req), (r, t) => ({ ok: true, summary: summary(r.output, t.changed.size) })),
         verify: () => track('verify', false, deps.verify, (r: VerifyResult) => ({ ok: r.ok, summary: r.ok ? 'green' : `red, full log: ${r.log}` })),

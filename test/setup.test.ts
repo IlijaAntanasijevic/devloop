@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../checks/config.mjs';
 import { newState } from '../debate/loop.ts';
-import type { Project } from '../debate/main.ts';
+import type { Project } from '../debate/project.ts';
 import type { State } from '../debate/types.ts';
-import { change, firstChoice, hints, lines, remember, toState } from '../terminal/setup.ts';
+import { change, firstChoice, hints, lines, planHints, planJob, firstPlan, changePlan, remember, toState, waitsFor } from '../terminal/setup.ts';
+import type { OpenQuestion } from '../plan/questions.ts';
 import type { Context, Flags } from '../terminal/setup.ts';
 import { configText, markdownLines, memoryText } from '../terminal/pages.ts';
 import { phases, summary } from '../terminal/view.ts';
@@ -16,7 +17,7 @@ import { write } from './gitrepo.ts';
 const { profiles } = DEFAULTS.debate;
 function context(o: Partial<Project> = {}, flags: Flags = {}): Context {
   const root = mkdtempSync(join(tmpdir(), 'setup-'));
-  const project = { root, cfg: DEFAULTS, branch: 'feat/a-b', dir: join(root, '.debate/feat/a-b'), problem: null, ...o };
+  const project = { root, cfg: DEFAULTS, branch: 'feat/a-b', dir: join(root, '.debate/feat/a-b'), problem: null, open: [], unfinished: [], roadmap: [], ...o };
   return { project, flags, plans: [{ path: 'new.md', text: 'PLAN new' }, { path: 'docs/plans/feat/a-b.md', text: 'PLAN payments' }] };
 }
 const saved = (o: Partial<State> = {}): State => ({
@@ -28,7 +29,7 @@ const value = (c: Context, x: ReturnType<typeof firstChoice>, field: string) => 
 describe('settings before a run', () => {
   it('start from the config, with the plan named after the branch', () => {
     const c = context();
-    expect(firstChoice(c)).toEqual({ resume: false, plan: 'docs/plans/feat/a-b.md', profile: 'balanced', agents: profiles.balanced, budgetStepUsd: 30, keepAwake: true });
+    expect(firstChoice(c)).toEqual({ resume: false, plan: 'docs/plans/feat/a-b.md', profile: 'balanced', agents: profiles.balanced, budgetStepUsd: 30, keepAwake: true, away: '' });
     expect(firstChoice(c, false, 'new.md').plan).toBe('new.md');
   });
 
@@ -85,6 +86,54 @@ describe('settings before a run', () => {
     const none = { ...c, plans: [] };
     expect(hints(none, firstChoice(none))[0]).toContain('Rules, Acceptance criteria, Paths');
     expect(change(none, firstChoice(none), 'plan', 1).plan).toBe('');
+  });
+});
+
+describe('open questions before a run', () => {
+  const entry = (o: Partial<OpenQuestion>): OpenQuestion => ({ id: 'Q-1', question: 'Limit?', options: [], branch: 'feat/a-b', blocks: false, why: '', sensitive: '', now: 'ten', answer: '', ...o });
+  const x = (c: Context) => firstChoice(c, false, 'docs/plans/feat/a-b.md');
+
+  it('only a blocking one of this branch holds the start; an answered one of a plan still does, because the plan is not finished', () => {
+    const held = (e: Partial<OpenQuestion>) => {
+      const c = context({ open: [entry(e)] });
+      return waitsFor(c, x(c)).length > 0;
+    };
+    expect(held({ blocks: true, now: 'nothing, the plan waits', answer: 'yes' })).toBe(true);
+    expect(held({ blocks: true, now: 'nothing, the debate waits' })).toBe(true);
+    expect(held({ blocks: true, now: 'nothing, the debate waits', answer: 'yes' })).toBe(false);
+    expect(held({})).toBe(false);
+    expect(held({ blocks: true, now: 'nothing, the plan waits', branch: 'feat/other-one' })).toBe(false);
+  });
+
+  it('those on the same files are shown too, others are not', () => {
+    const c = context({ open: [entry({ branch: 'feat/other-one', files: ['src/pay.ts'] }), entry({ id: 'Q-2', branch: 'feat/other-one', files: ['src/x.ts'] })] });
+    c.plans[1].text = '## Paths\n- src/pay.ts';
+    expect(hints(c, x(c)).join()).toMatch(/Q-1 Limit\? For now: ten/);
+    expect(hints(c, x(c)).join()).not.toContain('Q-2');
+  });
+
+  it('being away is a choice for one run', () => {
+    const c = context();
+    const away = change(c, firstChoice(c), 'away', 1);
+    expect(away.away).toBe('recommendation');
+    remember(c, away);
+    expect(firstChoice(c).away).toBe('');
+  });
+});
+
+describe('settings of a new plan', () => {
+  it('offers the branches without a plan and a task you describe', () => {
+    const roadmap = [{ name: 'One', text: '', branches: ['feat/a-b', 'feat/a-c'] }, { name: 'Two', text: '', branches: ['feat/b-a'] }];
+    const c = context({ roadmap });
+    write(c.project.root, 'docs/plans/feat/a-b.md', 'x');
+    const first = firstPlan(c);
+    expect(first).toMatchObject({ what: 'feat/a-c', all: false, model: 'opus', effort: 'high' });
+    expect(planHints(c, first)[0]).toBe('One: 2 branches, 1 without a plan.');
+    const second = changePlan(c, first, 'what', 1);
+    expect(planHints(c, second)[1]).toContain('The first plan of this phase');
+    const own = changePlan(c, second, 'what', 1);
+    expect(planJob(c, own)).toEqual({ phase: undefined, branches: [], agent: { model: 'opus', effort: 'high' } });
+    expect(changePlan(c, own, 'what', 1).what).toBe('feat/a-c');
   });
 });
 

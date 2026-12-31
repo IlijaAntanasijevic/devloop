@@ -8,11 +8,11 @@ import { IMPLEMENTER_DENY, callClaude, cliArgs, parseReply } from '../debate/cla
 import type { CliOptions } from '../debate/claude.ts';
 import type { LimitInfo } from '../debate/limits.ts';
 import { AgentError } from '../debate/types.ts';
-import type { AgentCall } from '../debate/types.ts';
+import type { AgentCall, AgentConfig } from '../debate/types.ts';
 
 const STREAM = fileURLToPath(new URL('fixtures/stream.jsonl', import.meta.url));
 const O: CliOptions = { pluginDir: '/plug' };
-const MAX = DEFAULTS.debate.profiles.max;
+const MAX: Record<string, AgentConfig> = { ...DEFAULTS.debate.profiles.max, planner: { model: 'opus', effort: 'high' } };
 const req = (agent: AgentCall['agent'], extra: Partial<AgentCall> = {}): AgentCall => ({
   agent, name: agent === 'command' ? '/code-review' : agent, ...MAX[agent], prompt: 'p', sessionId: 'sid-1', resume: false, ...extra,
 });
@@ -25,7 +25,7 @@ const values = (a: string[], flag: string) => {
   return end < 0 ? rest : rest.slice(0, end);
 };
 const AGENTS = Object.keys(MAX) as AgentCall['agent'][];
-const READ_ONLY = ['critic', 'reviewer-security', 'reviewer-arch', 'judge'] as const;
+const READ_ONLY = ['critic', 'reviewer-security', 'reviewer-arch', 'judge', 'planner'] as const;
 
 describe('cliArgs', () => {
   it.each(AGENTS)('%s: project settings only, this plugin by --plugin-dir, event stream, print mode, no personal connections', (agent) => {
@@ -49,6 +49,14 @@ describe('cliArgs', () => {
     expect(denied).toEqual(IMPLEMENTER_DENY);
     expect(denied).toContain('AskUserQuestion'); // under -p nobody answers; questions go through JSON
     expect(after(a, '--permission-mode')).toBe('acceptEdits');
+  });
+
+  it('the implementer before the debate only reads', () => {
+    const a = args('implementer', { readOnly: true });
+    expect(after(a, '--agent')).toBe('devloop:implementer');
+    expect(after(a, '--tools')).toBe('Read,Grep,Glob');
+    expect(after(a, '--permission-mode')).toBe('dontAsk');
+    expect(a).not.toContain('--allowedTools');
   });
 
   it.each(READ_ONLY)('%s: dontAsk, no allowedTools, tools come from frontmatter', (agent) => {

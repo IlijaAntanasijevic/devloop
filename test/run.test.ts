@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { awakeCommand, keepAwake } from '../debate/awake.ts';
-import { originHeadProblem } from '../debate/main.ts';
+import { originHeadProblem } from '../debate/project.ts';
 import { riskyTopics } from '../debate/profile.ts';
 import { projectText, verifyBlock } from '../debate/prompts.ts';
 import { checkText, runCheck } from '../debate/verify.ts';

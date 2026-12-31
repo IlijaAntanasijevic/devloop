@@ -95,6 +95,7 @@ export function validate(patch, base = DEFAULTS, path = '') {
       if (!Array.isArray(v) || !v.every((s) => typeof s === 'string')) throw new Error(`${at}: expected an array of strings`);
     } else if (typeof v !== typeof def) throw new Error(`${at}: expected a ${typeof def}`);
     if (at === 'git.branch') compile(v, at);
+    if (at === 'questions.later' && !['', 'recommendation', 'leave-out'].includes(v)) throw new Error(`${at}: expected "", "recommendation" or "leave-out"`);
   }
 }
 

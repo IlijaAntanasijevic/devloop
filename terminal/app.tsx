@@ -8,29 +8,36 @@ import { Box, Text, render, useAnimation, useApp, useInput, useWindowSize } from
 import type { DOMElement } from 'ink';
 import { useRef, useState, useSyncExternalStore } from 'react';
 import { clock, dateTime } from '../debate/limits.ts';
-import { progress, totalCost } from '../debate/loop.ts';
-import { openProject, readCli, run, unknownProfile } from '../debate/main.ts';
-import type { Outcome, Project, Ui } from '../debate/main.ts';
+import { progress, roundIn, totalCost } from '../debate/loop.ts';
+import { readCli, run } from '../debate/main.ts';
+import { openProject, unknownProfile } from '../debate/project.ts';
+import type { Outcome, Project, Ui } from '../debate/project.ts';
 import { parsePlan } from '../debate/plan.ts';
+import { mergeConfig } from '../init/init.mjs';
+import { answerQuestion, continuePlan, newPlan } from '../plan/run.ts';
+import type { PlanJob } from '../plan/run.ts';
 import { time } from '../debate/stats.ts';
 import { left } from '../debate/terminal.ts';
-import type { Window } from '../debate/types.ts';
+import type { Way, Window } from '../debate/types.ts';
 import { HELP, configText, markdownLines, memoryText, reportText } from './pages.ts';
 import type { TextLine } from './pages.ts';
-import { change, firstChoice, hints, lines, remember, resumable, savedText, toState } from './setup.ts';
-import type { Choice, Context, Plan } from './setup.ts';
+import { change, changePlan, firstChoice, firstPlan, hints, lines, planHints, planJob, planLines, remember, resumable, savedText, toState, waitsFor } from './setup.ts';
+import type { Choice, Context, Line, Plan } from './setup.ts';
 import { C, Dim, Lines, Menu, Question, Screen, Scroll } from './ui.tsx';
 import { phases, runView } from './view.ts';
 import type { Entry, Task, View } from './view.ts';
 
 type Page = 'report' | 'memory' | 'config' | 'help';
-type Where = 'home' | 'setup' | 'run' | Page;
+type Where = 'home' | 'setup' | 'plan' | 'questions' | 'run' | Page;
+// What the first screen can open: a screen, the settings for a debate, or an unfinished plan by its branch.
+type Pick = Where | 'resume' | 'new' | 'quit' | `continue ${string}`;
 
 const Problem = ({ text }: { text: string }) => <Box flexShrink={0} marginBottom={1} paddingX={1} backgroundColor={C.turn}><Text color={C.onTurn}>! {text}</Text></Box>;
 
-function Home({ project, go }: { project: Project; go(to: Where | 'resume' | 'new' | 'quit'): void }) {
+function Home({ project, go }: { project: Project; go(to: Pick): void }) {
   const saved = resumable(project);
   const active = saved && saved.phase !== 'done';
+  const answered = project.open.filter((e) => e.answer).length;
   const start = project.problem
     ? []
     : [
@@ -40,10 +47,13 @@ function Home({ project, go }: { project: Project; go(to: Where | 'resume' | 'ne
   useInput((input) => input === 'q' && go('quit'));
   return (
     <Screen title={project.branch || 'no branch'} keys="↑↓ move  enter open  ? help  q quit">
-      <Menu
+      <Menu<Pick>
         onPick={go}
         items={[
           ...start,
+          ...project.unfinished.map((x) => ({ id: `continue ${x.branch}` as const, label: `Continue the plan ${x.branch}`, detail: x.detail })),
+          { id: 'plan', label: 'New plan' },
+          ...(project.open.length ? [{ id: 'questions' as const, label: `Open questions (${project.open.length})`, detail: answered ? `${answered} answered in the file` : undefined }] : []),
           ...(existsSync(join(project.dir, 'report.md')) ? [{ id: 'report' as const, label: 'Last report' }] : []),
           { id: 'memory', label: 'Memory' },
           { id: 'config', label: 'Config' },
@@ -57,31 +67,44 @@ function Home({ project, go }: { project: Project; go(to: Where | 'resume' | 'ne
   );
 }
 
+function Questions({ project, onPick, onBack }: { project: Project; onPick(id: string): void; onBack(): void }) {
+  useInput((input, key) => (key.escape || input === 'q') && onBack());
+  return (
+    <Screen title="open questions" keys="↑↓ move  enter answer  esc back">
+      <Menu
+        onPick={onPick}
+        items={project.open.map((e) => ({ id: e.id, label: `${e.id} ${e.question}`, detail: e.answer ? 'answered in the file' : `${e.branch}, ${e.blocks ? 'blocks' : e.sensitive ? `needed before the merge (${e.sensitive})` : `for now: ${e.now}`}` }))}
+      />
+    </Screen>
+  );
+}
+
 const LABEL_WIDTH = 30;
 const VALUE_WIDTH = 11;
 
-function Setup({ context, choice, setChoice, onStart, onBack }: { context: Context; choice: Choice; setChoice(c: Choice): void; onStart(): void; onBack(): void }) {
+type SettingsProps<F extends string> = { title: string; keys: string; all: Line<F>[]; hints: string[]; ready: boolean; onChange(field: F, by: 1 | -1): void; onStart(): void; onBack(): void };
+
+// Lines with values the owner changes; the last one starts.
+function Settings<F extends string>({ title, keys, all, hints, ready, onChange, onStart, onBack }: SettingsProps<F>) {
   const [row, setRow] = useState(0);
   const [col, setCol] = useState(0);
   const { columns } = useWindowSize();
   const chosen = useRef<DOMElement>(null);
-  const all = lines(context, choice);
   const at = Math.min(row, all.length - 1);
   const field = all[at].fields[Math.min(col, all[at].fields.length - 1)];
-  const ready = choice.resume || choice.plan;
   useInput((_, key) => {
     if (key.escape) onBack();
     if (key.upArrow) setRow((at + all.length - 1) % all.length);
     if (key.downArrow) setRow((at + 1) % all.length);
     if (key.tab) setCol(1 - col);
-    if (key.leftArrow) setChoice(change(context, choice, field.field, -1));
-    if (key.rightArrow) setChoice(change(context, choice, field.field, 1));
+    if (key.leftArrow) onChange(field.field, -1);
+    if (key.rightArrow) onChange(field.field, 1);
     // The first enter goes to the start line and the second one starts, because a start spends money.
-    if (key.return && field.field !== 'start') setRow(all.length - 1);
+    if (key.return && at < all.length - 1) setRow(all.length - 1);
     else if (key.return && ready) onStart();
   });
   return (
-    <Screen title={`${context.project.branch}  settings`} keys="↑↓ move  ←→ change  tab model/effort  enter start  esc back">
+    <Screen title={title} keys={keys}>
       <Scroll show={chosen}>
         {all.map((l, i) => (
           <Box key={l.label} ref={i === at ? chosen : undefined} flexShrink={0} marginTop={l.label ? 0 : 1} backgroundColor={l.label ? (i === at ? C.selected : undefined) : C.turn}>
@@ -99,7 +122,7 @@ function Setup({ context, choice, setChoice, onStart, onBack }: { context: Conte
           </Box>
         ))}
         <Text> </Text>
-        {hints(context, choice).map((h) => <Text key={h} color={C.text}>! {h}</Text>)}
+        {hints.map((h) => <Text key={h} color={C.text}>! {h}</Text>)}
       </Scroll>
     </Screen>
   );
@@ -180,6 +203,7 @@ function Run({ view, branch, onHelp }: { view: View; branch: string; onHelp(): v
     (input) => {
       if (input === 'p') view.togglePause();
       if (input === 'v') setVerbose(!verbose);
+      if (input === 'w') void view.toggleAway();
       if (input === '?') onHelp();
     },
     { isActive: !prompt },
@@ -189,7 +213,7 @@ function Run({ view, branch, onHelp }: { view: View; branch: string; onHelp(): v
   const steps = state && progress(state);
   const keys = prompt
     ? '↑↓ or its key picks  enter sends  pgup/pgdn scroll'
-    : `${view.pausing ? 'pausing after this step  [p] go on' : '[p] pause'}  [v] ${verbose ? 'less' : 'verbose'}  [?] help`;
+    : `${view.pausing ? 'pausing after this step  [p] go on' : '[p] pause'}  ${view.away ? 'you are away  [w] back' : '[w] away'}  [v] ${verbose ? 'less' : 'verbose'}  [?] help`;
   return (
     <Screen title={branch} right={`${clock(Date.now())}  $${(state ? totalCost(state) : 0).toFixed(2)}`} keys={keys}>
       {state && !(short && prompt) && (
@@ -197,7 +221,7 @@ function Run({ view, branch, onHelp }: { view: View; branch: string; onHelp(): v
           <Box flexWrap="wrap" columnGap={3}>
             {phases(state).filter((p) => !short || p.mark === 'now').map((p) => <Box key={p.label} flexShrink={0}><Text bold={p.mark === 'now'} color={p.mark === 'now' ? C.text : C.dim}>{SIGN[p.mark]} {p.label}</Text></Box>)}
           </Box>
-          <Dim>  round {state.round}{state.phase === 'tools' ? '' : ` of ${state.maxRounds}`}, step {steps!.done + 1}, at least {Math.max(0, steps!.remaining - 1)} left</Dim>
+          {state.planning?.job !== 'compare' && state.planning?.job !== 'late' && <Dim>  {state.planning ? '' : `round ${roundIn(state)}${state.phase === 'tools' ? '' : ` of ${state.maxRounds}`}, `}step {steps!.done + 1}, at least {Math.max(0, steps!.remaining - 1)} left</Dim>}
         </Box>
       )}
       <Box flexDirection="column" flexGrow={1} flexBasis={0} overflow="hidden">
@@ -215,9 +239,12 @@ function Run({ view, branch, onHelp }: { view: View; branch: string; onHelp(): v
 
 const TITLES: Record<Page, string> = { report: 'report', memory: 'memory', config: 'config', help: 'help' };
 
-function TextPage({ title, text, onBack }: { title: string; text: TextLine[]; onBack(): void }) {
-  useInput((input, key) => (key.escape || input === 'q') && onBack());
-  return <Screen title={title} keys="↑↓ pgup pgdn scroll  esc back"><Scroll><Lines lines={text} /></Scroll></Screen>;
+function TextPage({ title, text, onBack, onLater }: { title: string; text: TextLine[]; onBack(): void; onLater?(): void }) {
+  useInput((input, key) => {
+    if (key.escape || input === 'q') onBack();
+    if (input === 'l') onLater?.();
+  });
+  return <Screen title={title} keys={`↑↓ pgup pgdn scroll${onLater ? '  l answer later' : ''}  esc back`}><Scroll><Lines lines={text} /></Scroll></Screen>;
 }
 
 export type AppProps = {
@@ -225,16 +252,22 @@ export type AppProps = {
   // The plan from the command line opens the settings at once.
   plan?: string;
   load(): Promise<Context>;
-  // Never rejects: an error is an outcome too.
+  // None of these rejects: an error is an outcome too.
   start(context: Context, choice: Choice, ui: Ui): Promise<Outcome>;
+  // A new plan, or an unfinished one by its branch.
+  startPlan(context: Context, job: PlanJob | string, ui: Ui): Promise<Outcome>;
+  startAnswer(context: Context, id: string, ui: Ui): Promise<Outcome>;
+  // What `answer later` does from now on; empty asks every time.
+  setLater(context: Context, way: Way | ''): void;
 };
 
-export function App({ first, plan, load, start }: AppProps) {
+export function App({ first, plan, load, start, startPlan, startAnswer, setLater }: AppProps) {
   const { exit } = useApp();
   const { columns, rows } = useWindowSize();
   const [context, setContext] = useState(first);
   const [where, setWhere] = useState<Where>(plan && !first.project.problem ? 'setup' : 'home');
   const [choice, setChoice] = useState(() => firstChoice(first, undefined, plan));
+  const [planChoice, setPlanChoice] = useState(() => firstPlan(first));
   const [view, setView] = useState<View>();
   const [outcome, setOutcome] = useState<Outcome>();
   const [help, setHelp] = useState(false);
@@ -248,23 +281,37 @@ export function App({ first, plan, load, start }: AppProps) {
     if (input === '?' && where !== 'run') setHelp(true);
   });
 
-  async function begin() {
-    const { view: v, ui } = runView();
+  async function begin(job: (ui: Ui) => Promise<Outcome>, away?: Way) {
+    const { view: v, ui } = runView(away);
     setView(v);
     setWhere('run');
-    setOutcome(await start(context, choice, ui));
+    const result = await job(ui);
+    setOutcome(result);
     // A project that cannot be read again keeps what was read before.
-    setContext(await load().catch(() => context));
+    const next = await load().catch(() => context);
+    setContext(next);
     setHelp(false);
     setView(undefined);
-    setWhere('report');
+    // A plan that is ready goes straight to the settings of its debate.
+    if (result.plan && !next.project.problem) setChoice(firstChoice(next, false, result.plan));
+    setWhere(result.plan && !next.project.problem ? 'setup' : 'report');
   }
 
-  function go(to: Where | 'resume' | 'new' | 'quit') {
+  function go(to: Pick) {
     if (to === 'quit') return exit();
-    if (to !== 'resume' && to !== 'new') return setWhere(to);
-    setChoice(firstChoice(context, to === 'resume'));
-    setWhere('setup');
+    if (to.startsWith('continue ')) return void begin((ui) => startPlan(context, to.slice('continue '.length), ui));
+    if (to === 'plan') setPlanChoice(firstPlan(context));
+    if (to === 'resume' || to === 'new') {
+      setChoice(firstChoice(context, to === 'resume'));
+      return setWhere('setup');
+    }
+    setWhere(to as Where);
+  }
+
+  async function nextLater() {
+    const ways: (Way | '')[] = ['', 'recommendation', 'leave-out'];
+    setLater(context, ways[(ways.indexOf(context.project.cfg.questions.later as Way | '') + 1) % ways.length]);
+    setContext(await load().catch(() => context));
   }
 
   const { project } = context;
@@ -272,16 +319,33 @@ export function App({ first, plan, load, start }: AppProps) {
     if (name === 'help') return markdownLines(HELP);
     if (name === 'memory') return markdownLines(memoryText(project));
     if (name === 'config') return configText(project).split('\n').map((text) => (text.startsWith('## ') ? { text: text.slice(3), bold: true } : { text }));
-    return [...(outcome ? outcome.text.split('\n').map((text, i) => ({ text, bold: i === 0 })) : []), { text: '' }, ...markdownLines(reportText(project))];
+    const result = outcome?.text.split('\n').map((text, i) => ({ text, bold: i === 0 })) ?? [];
+    return outcome && !outcome.report ? result : [...result, { text: '' }, ...markdownLines(reportText(project))];
   };
 
   return (
     <Box flexDirection="column" width={columns} height={rows} overflow="hidden" backgroundColor={C.page} paddingX={1}>
       {helpOpen ? <TextPage title={TITLES.help} text={page('help')} onBack={() => setHelp(false)} />
         : where === 'home' ? <Home project={project} go={go} />
-        : where === 'setup' ? <Setup context={context} choice={choice} setChoice={setChoice} onStart={begin} onBack={() => setWhere('home')} />
-        : where === 'run' ? <Run view={view!} branch={project.branch} onHelp={() => setHelp(true)} />
-        : <TextPage key={where} title={TITLES[where]} text={page(where)} onBack={() => setWhere('home')} />}
+        : where === 'setup' ? (
+          <Settings
+            title={`${project.branch}  settings`} keys="↑↓ move  ←→ change  tab model/effort  enter start  esc back"
+            all={lines(context, choice)} hints={hints(context, choice)} ready={(choice.resume || !!choice.plan) && !waitsFor(context, choice).length}
+            onChange={(field, by) => setChoice(change(context, choice, field, by))}
+            onStart={() => void begin((ui) => start(context, choice, ui), choice.away || undefined)} onBack={() => setWhere('home')}
+          />
+        )
+        : where === 'plan' ? (
+          <Settings
+            title="new plan" keys="↑↓ move  ←→ change  tab model/effort  enter start  esc back"
+            all={planLines(context, planChoice)} hints={planHints(context, planChoice)} ready
+            onChange={(field, by) => setPlanChoice(changePlan(context, planChoice, field, by))}
+            onStart={() => void begin((ui) => startPlan(context, planJob(context, planChoice), ui))} onBack={() => setWhere('home')}
+          />
+        )
+        : where === 'questions' ? <Questions project={project} onPick={(id) => void begin((ui) => startAnswer(context, id, ui))} onBack={() => setWhere('home')} />
+        : where === 'run' ? <Run view={view!} branch={view!.state?.branch || project.branch} onHelp={() => setHelp(true)} />
+        : <TextPage key={where} title={TITLES[where]} text={page(where)} onBack={() => (setOutcome(undefined), setWhere('home'))} onLater={where === 'config' ? () => void nextLater() : undefined} />}
     </Box>
   );
 }
@@ -337,19 +401,31 @@ export async function app(argv: string[] | null, pluginRoot: string): Promise<nu
 
   let last: Outcome | undefined;
   let running = false;
-  async function start(context: Context, choice: Choice, ui: Ui): Promise<Outcome> {
+  async function job(run: () => Promise<Outcome>): Promise<Outcome> {
     running = true;
     try {
-      remember(context, choice);
-      last = await run(context.project, toState(context, choice, pluginRoot), { pluginRoot, keepAwake: choice.keepAwake, effort: flags.effort, securityEffort: flags.securityEffort }, ui);
+      last = await run();
     } catch (e) {
-      last = { code: 1, text: `The debate stopped with an error: ${(e as Error).message}\nEverything up to the last finished step is saved.` };
+      last = { code: 1, text: `It stopped with an error: ${(e as Error).message}\nEverything up to the last finished step is saved.` };
     }
     running = false;
     return last;
   }
+  const options = (keepAwake: boolean) => ({ pluginRoot, keepAwake, effort: flags.effort, securityEffort: flags.securityEffort });
+  // The effort of the command line is for a debate; planning has its own on the screen.
+  const planning = (c: Context) => ({ pluginRoot, keepAwake: c.project.cfg.debate.keepAwake });
+  const jobs: Omit<AppProps, 'first' | 'plan' | 'load'> = {
+    start: (c, choice, ui) =>
+      job(() => {
+        remember(c, choice);
+        return run(c.project, toState(c, choice, pluginRoot), options(choice.keepAwake), ui);
+      }),
+    startPlan: (c, what, ui) => job(() => (typeof what === 'string' ? continuePlan(c.project, what, planning(c), ui) : newPlan(c.project, what, planning(c), ui))),
+    startAnswer: (c, id, ui) => job(() => answerQuestion(c.project, id, planning(c), ui)),
+    setLater: (c, later) => void mergeConfig(c.project.root, { questions: { later } }),
+  };
 
-  const ink = render(<App first={first} plan={given?.path} load={load} start={start} />, { alternateScreen: true, interactive: true, exitOnCtrlC: false });
+  const ink = render(<App first={first} plan={given?.path} load={load} {...jobs} />, { alternateScreen: true, interactive: true, exitOnCtrlC: false });
   // An error is printed only after the screen is given back, or it would disappear with it.
   let crash: unknown;
   process.once('uncaughtException', (e) => {
@@ -361,7 +437,7 @@ export async function app(argv: string[] | null, pluginRoot: string): Promise<nu
   // In raw mode ctrl+c is only a key, so the agents and checks still running get the signal it would have sent.
   // shortcut: on Windows this ends only devloop itself, the agents need their own stop when Windows is supported.
   if (running) {
-    if (!crash) console.log('Stopped. The finished steps are saved; start devloop again and choose resume.');
+    if (!crash) console.log('Stopped. The finished steps are saved; start devloop again to resume the debate or continue the plan.');
     process.kill(0, 'SIGINT');
     return 130;
   }

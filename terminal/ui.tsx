@@ -126,8 +126,11 @@ function TextInput({ onDone, onCancel }: { onDone(text: string): void; onCancel(
 
 // A letter only moves the choice and enter sends it, and nothing is chosen at first: one wrong key must not answer or end a debate.
 export function Question({ prompt }: { prompt: Prompt }) {
-  const [at, setAt] = useState(-1);
-  const [writing, setWriting] = useState(false);
+  const own = (key: string) => !!prompt.own?.includes(key);
+  // Without offered answers there is only the owner's own text.
+  const onlyOwn = own(prompt.options[0].key);
+  const [at, setAt] = useState(onlyOwn ? 0 : -1);
+  const [writing, setWriting] = useState(onlyOwn);
   const chosen = useRef<DOMElement>(null);
   const { options } = prompt;
   useInput(
@@ -137,7 +140,7 @@ export function Question({ prompt }: { prompt: Prompt }) {
       if (key.upArrow) setAt(at <= 0 ? options.length - 1 : at - 1);
       if (key.downArrow) setAt((at + 1) % options.length);
       if (!key.return || at < 0) return;
-      if (options[at].key === prompt.own) setWriting(true);
+      if (own(options[at].key)) setWriting(true);
       else prompt.done(options[at].key);
     },
     { isActive: !writing },
@@ -147,8 +150,9 @@ export function Question({ prompt }: { prompt: Prompt }) {
       <Scroll show={chosen}>
         <Text><Text color={C.onTurn} backgroundColor={C.turn} bold> {prompt.title} </Text></Text>
         <Text> </Text>
-        <Text color={C.text}>{prompt.question}</Text>
+        {prompt.text ? <Lines lines={prompt.text} /> : <Text color={C.text}>{prompt.question}</Text>}
         <Text> </Text>
+        {prompt.about?.map((text, i) => <Box key={i} marginBottom={1}><Text color={C.dim}>{text}</Text></Box>)}
         {options.map((o, i) => (
           <Box key={o.key} ref={i === at ? chosen : undefined} flexDirection="column" backgroundColor={i === at ? C.selected : undefined}>
             <Text color={C.text} bold={i === at}>{i === at ? '›' : ' '} [{o.key}] {o.label}</Text>

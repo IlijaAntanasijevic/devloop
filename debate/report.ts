@@ -1,3 +1,5 @@
+import { QUESTIONS_FILE, isTemporary } from '../plan/questions.ts';
+import type { OpenQuestion } from '../plan/questions.ts';
 import { totalCost } from './loop.ts';
 import { PHASE } from './types.ts';
 import type { Finding, RoundLog, State } from './types.ts';
@@ -29,19 +31,33 @@ function round(r: RoundLog): string {
   return out.join('\n\n');
 }
 
+// What of the open questions the owner must know at the end: what blocks the merge, what is temporary and what is missing.
+export function openText(open: OpenQuestion[]): string[] {
+  const line = (e: OpenQuestion) => `- ${e.id} ${e.question} For now: ${e.now}. Files: ${e.files?.join(', ') || 'none'}${e.answer ? ' (answered, but its comment is still in the code)' : ''}`;
+  const group = (title: string, of: OpenQuestion[]) => (of.length ? [`${title}\n${of.map(line).join('\n')}`] : []);
+  const before = open.filter((e) => e.sensitive || e.answer || e.blocks);
+  const rest = open.filter((e) => !before.includes(e));
+  return [
+    ...group(`NOT READY FOR A PR. These questions need an answer before the merge (on the first screen or in ${QUESTIONS_FILE}):`, before),
+    ...group('Temporary, until you answer:', rest.filter(isTemporary)),
+    ...group('Left out, until you answer:', rest.filter((e) => !isTemporary(e))),
+  ];
+}
+
 // What the owner runs after a done debate: decisions that became rules are written down first, then the commit.
-export function nextSteps(s: State, planPath: string, rules: string[], commit: { message: string; error: string | null }): string {
-  const out: string[] = [];
-  if (s.answers.length)
-    out.push(`Decisions: you answered ${s.answers.length} agent question(s) in this debate (report, section "Agent questions and owner answers"). Before the commit, write every answer that adds or changes a rule into the project rules (${rules.join(', ') || 'CLAUDE.md'}), and update the plan ${planPath}.`);
+export function nextSteps(s: State, planPath: string, rules: string[], commit: { message: string; error: string | null }, open: OpenQuestion[] = []): string {
+  const out = openText(open);
+  const answered = s.answers.filter((a) => !a.postponed).length;
+  if (answered)
+    out.push(`Decisions: you answered ${answered} agent question(s) in this debate (report, section "Agent questions and owner answers"). Before the commit, write every answer that adds or changes a rule into the project rules (${rules.join(', ') || 'CLAUDE.md'}), and update the plan ${planPath}.`);
   if (commit.error) out.push(`The proposed message does not pass the check (${commit.error}); fix it before the commit.`);
   const quoted = `'${commit.message.replace(/'/g, `'\\''`)}'`;
-  out.push(`Next step${s.answers.length ? ', after the decisions are written down' : ''}:\n  git add -A && git commit -m ${quoted}`);
+  out.push(`Next step${answered ? ', after the decisions are written down' : ''}:\n  git add -A && git commit -m ${quoted}`);
   return out.join('\n\n');
 }
 
 // Report for the PR; the owner pastes it.
-export function renderReport(s: State): string {
+export function renderReport(s: State, open: OpenQuestion[] = []): string {
   const rejected = s.rounds.filter((r) => r.phase === 'tools').flatMap((r) => r.implementer?.responses ?? []).filter((x) => x.status === 'rejected');
   const owner = s.owner.length
     ? ['| Phase | Round | What | Decision | Note |', '|---|---|---|---|---|'].concat(s.owner.map((o) => `| ${PHASE[o.phase]} | ${o.round} | ${o.id} | ${o.choice} | ${cell(o.note)} |`)).join('\n')
@@ -53,6 +69,7 @@ export function renderReport(s: State): string {
     '## Debate report',
     `Branch \`${s.branch}\` · outcome: **${PHASE[s.phase]}**${s.stopReason ? ` (${s.stopReason})` : ''} · profile: ${s.profile} · estimated cost: $${totalCost(s).toFixed(2)}`,
     ...(s.switched ? [`The implementer switched from ${s.switched.from} to opus after critic round ${s.switched.round}, because blocking findings were left.`] : []),
+    ...(open.length ? ['### Open questions', ...openText(open)] : []),
     ...s.rounds.map(round),
     '### Owner decisions in the terminal',
     owner,

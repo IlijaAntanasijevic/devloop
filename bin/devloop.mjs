@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// devloop                                           full-screen terminal: start, resume, last report, config, help
+// devloop                                           full-screen terminal: plan, debate, open questions, last report, config, help
 // devloop debate [options] <plan.md>                debate loop for the current feature branch, from inside the project; --help lists the options
 // devloop check | devloop verify                    the project's quick and full check: one line after a pass, the end of the output after a failure
 // devloop stats [branch]                            cost, tokens and time per agent of a debate
+// devloop plan check <plan.md>                      whether a plan can be read and what still blocks its debate, for /devloop:plan
 // devloop pentest                                   pentest agent, interactive
 // devloop init status|copy [--ci] [--replace a,b]   files /devloop:init copies into the project
 // devloop config merge < patch.json                 merges a checked patch into .claude/devloop.json
@@ -53,6 +54,9 @@ if (isTerminal && (!cmd || (cmd === 'debate' && !args.includes('--plain')))) {
 } else if (cmd === 'check' || cmd === 'verify') {
   const { check } = await built('main');
   process.exit(await check(cmd));
+} else if (cmd === 'plan' && arg === 'check' && rest[0]) {
+  const { planCheck } = await built('main');
+  process.exit(await planCheck(rest[0]));
 } else if (cmd === 'stats') {
   const { stats } = await built('main');
   process.exit(await stats(arg));
@@ -69,6 +73,6 @@ if (isTerminal && (!cmd || (cmd === 'debate' && !args.includes('--plain')))) {
     process.exit(1);
   }
 } else {
-  console.error('Usage: devloop | devloop debate [options] <plan.md> | devloop check | devloop verify | devloop stats [branch] | devloop pentest | devloop init status|copy [--ci] [--replace a,b] | devloop config merge < patch.json');
+  console.error('Usage: devloop | devloop debate [options] <plan.md> | devloop check | devloop verify | devloop stats [branch] | devloop plan check <plan.md> | devloop pentest | devloop init status|copy [--ci] [--replace a,b] | devloop config merge < patch.json');
   process.exit(1);
 }
