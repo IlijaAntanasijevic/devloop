@@ -43,6 +43,19 @@ describe.skipIf(!hasSh)('githooks', () => {
     expect(tryCommit(dir, 'chore(repo): on develop', 'h.txt').stderr).toContain('No commits on the develop branch');
   });
 
+  it('use the config of the repo, not of the folder a Claude session is open in', () => {
+    const dir = repo({ mainBranch: 'v1', git: { commitTypes: [] } });
+    expect(tryCommit(dir, 'First one').status).toBe(0);
+    git(dir, 'checkout', '-q', '-b', 'v1');
+    write(dir, 'g.txt', 'x');
+    git(dir, 'add', '-A');
+    const env = { ...gitEnv, CLAUDE_PROJECT_DIR: tempRepo('session-') };
+    const run = () => spawnSync('git', ['-C', dir, 'commit', '-q', '-m', 'Second one'], { encoding: 'utf8', env });
+    expect(run().stderr).toContain('No commits on the v1 branch');
+    git(dir, 'checkout', '-q', '-b', 'work');
+    expect(run().status).toBe(0);
+  });
+
   it('commit-msg: a feature branch takes a good message and rejects a bad one', () => {
     const dir = repo();
     expect(tryCommit(dir, 'chore(repo): init').status).toBe(0);

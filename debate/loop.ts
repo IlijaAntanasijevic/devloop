@@ -62,6 +62,8 @@ type Ctx = { state: State; planPaths: string[]; deps: Deps; skills: SkillsConfig
 // Runs from wherever the saved state stopped; every finished step is saved, so a crash repeats at most one step.
 export async function runDebate(state: State, planPaths: string[], deps: Deps, skills: SkillsConfig = DEFAULTS.skills): Promise<State> {
   const c: Ctx = { state, planPaths, deps, skills, gateLock: Promise.resolve() };
+  // Cut off before its first answer: the CLI may already know the id and would refuse it.
+  for (const [key, s] of Object.entries(state.sessions)) if (!s.started) delete state.sessions[key];
   try {
     if (state.phase === 'implementation') await implementation(c);
     if (state.phase === 'review') await review(c);
@@ -88,6 +90,8 @@ const planWithProject = (s: State) => P.join(P.projectBlock(s.project), P.planBl
 
 async function step<T>(c: Ctx, log: RoundLog, key: keyof RoundLog, run: () => Promise<T>): Promise<T> {
   if (log[key] === undefined) {
+    // Only between steps, so parallel reviewers both finish and nothing paid for is lost.
+    if (c.deps.paused?.()) throw new Pause('you paused it');
     c.deps.log(statusLine(c.state, key, c.deps.limits()));
     (log as Record<string, unknown>)[key] = await run();
     log.costAfterUsd = totalCost(c.state);

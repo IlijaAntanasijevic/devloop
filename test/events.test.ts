@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { contextLabel, eventReader, toolLine } from '../debate/events.ts';
+import { clean, contextLabel, eventReader, toolLine } from '../debate/events.ts';
 import { limitsFromText, limitsText, readLimits } from '../debate/limits.ts';
 import type { LimitInfo } from '../debate/limits.ts';
 
@@ -44,6 +44,23 @@ describe('eventReader', () => {
     );
     expect(r.tools).toEqual(['Read a']);
     expect(r.context).toEqual({});
+  });
+
+  it('details: whole input, output, the words of the agent and changed files', () => {
+    const details: string[][] = [];
+    const r = eventReader('/repo', { tool: () => {}, limits: () => {}, detail: (kind, text) => details.push([kind, text]) });
+    const event = (type: string, ...content: object[]) => r.feed(`${JSON.stringify({ type, message: { content } })}\n`);
+    event('assistant', { type: 'text', text: 'I will fix it.' }, { type: 'tool_use', id: 't', name: 'Edit', input: { file_path: '/repo/a', old_string: 'x', new_string: 'y', replace_all: false } });
+    event('user', { type: 'tool_result', tool_use_id: 't', content: 'updated' });
+    // A prompt for a subagent is a user message with text.
+    event('user', { type: 'text', text: 'prompt' });
+    expect(details).toEqual([['text', 'I will fix it.'], ['input', 'old_string: x\nnew_string: y'], ['changed', '/repo/a'], ['result', 'updated']]);
+  });
+});
+
+describe('clean', () => {
+  it('drops escape sequences and control characters, keeps lines and letters', () => {
+    expect(clean('a\x1b[31mb\x1b[0m\r\n\tc\x07\x9b2J \u00e9')).toBe('ab\n  c2J \u00e9');
   });
 });
 

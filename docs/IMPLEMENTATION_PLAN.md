@@ -1,10 +1,16 @@
 # devloop: implementation plan
 
-Status: draft for the owner's approval, 2026-12-26. Nothing below is built yet.
+Status on 2026-12-27: phases 0 and 1 are done. Phase 2 is built and tried on one real branch. Nothing from phase 3 on is built yet.
 
-devloop becomes a standalone terminal tool, plus a Claude Code plugin, that takes any project from an idea to reviewed code. It starts from the existing plugin in `~/Documents/devloop`. Coordino keeps its own copy of everything and is never touched.
+**The idea.** devloop is a standalone terminal tool, plus a Claude Code plugin, that takes a project from an idea to reviewed code:
 
-This file names Coordino because it explains where things come from. It is internal and is removed from the repo before the public release (phase 7).
+1. You tell the idea in your own words. devloop asks about what is missing and writes the business logic, the architecture, the design, the protections and the roadmap.
+2. Before each branch it asks everything that would stop the work, and writes the plan.
+3. The debate writes and reviews the code from that plan, mostly without you.
+
+All of it happens inside the devloop screen. It starts from the existing plugin in `~/Documents/devloop`. Coordino keeps its own copy of everything and is never touched.
+
+This file names Coordino because it explains where things come from. It is internal and is removed from the repo before the public release (phase 8).
 
 ## 1. Is it realistic?
 
@@ -23,7 +29,8 @@ Yes. Everything you asked for can be built, except the five limits in section 1.
 | Learns like Hermes | Yes, with a limit | It remembers rules as text files. The model itself does not learn. |
 | Fewer tokens, more speed | Yes | About 44% lower cost in the simulation on your own runs (section 2). Most of the lost time was waiting on the 5-hour limit, and that can be automated. |
 | Caveman | Not worth it | Under 1% saving on these runs. Replaced by short-writing rules inside the agents. |
-| Describe the full business logic, then create all files | Yes | Four skills behind one entry, `/devloop:start`. They ask through AskUserQuestion without being told to. |
+| Describe the full business logic, then create all files | Yes | You tell the idea, devloop asks about the gaps and writes every file from the business logic to the project's skills (phase 4). |
+| A better way to plan a branch | Yes | All questions come before the debate instead of during it (phase 3). |
 | MVP mode that finds what is unnecessary | Yes | It proposes and you decide. A security minimum can never be proposed for removal. |
 | Keep the computer awake (Mac, Windows) | Yes, with a limit | Works while the lid is open. |
 | Tell me when a human should look at the code | Yes | A notice with a reading guide. It is a judgment, so expect to tune it on the first projects. |
@@ -79,11 +86,24 @@ Measured on your 14 finished Coordino branches, from the saved debate state and 
 | New session each round | 67% | about 78% |
 | New session each round, Sonnet as implementer | 33% | about 56% |
 
-The simulation gives each new round 100,000 tokens to read its way back in. It also assumes that Sonnet needs as many rounds as Opus. That is the biggest unknown, and phase 1 measures it before Balanced becomes the default.
+The simulation gives each new round 100,000 tokens to read its way back in. It also assumes that Sonnet needs as many rounds as Opus. That is the biggest unknown. Balanced is the default since 2026-12-31, so the next branches show it.
 
 **Why not Caveman:** it shortens only the prose an agent writes, which is at most 3% of the implementer's output, and output is about 15% of its cost. JetBrains measured 8.5% instead of the advertised 65%.
 
 **Why not rtk:** it shortens command output before the agent reads it. Command output is about 28% of the implementer's cost, and a new session each round already removes about 60% of that part. Replaying the recorded output of 10 branches through rtk 1.1.0 saved about 2% of the implementer's cost. More than half of the output is file reading, which rtk leaves unchanged by default, and the implementer already trims about 70% of its commands itself. It also hid the error in two tests that failed on purpose (Vitest 5.1.0), and a similar problem is still open in its issue list. Version 1.4.0 and its `dotnet` filter were not tested. Phase 1 takes two of its ideas instead: short check output with a full log, and a view of what fills the context.
+
+### 2.1 How branches are planned today
+
+Measured on 22 sessions with the Coordino branch plan skill and on 15 debates, read only, on 2026-12-27. A few of those sessions also did other work, so their questions are counted too.
+
+| | Questions | Per branch or session | You picked the recommendation |
+|---|---|---|---|
+| Planning sessions | 439 | 18 (median) | 84% |
+| Debates, after the plan was written | 507 | 31 (median) | 77% |
+
+- **The plan leaves more open than it settles.** 75% of the debate's questions come in its first round, so the debate stands still until you answer.
+- **The same choices come back.** Every branch asks again about names, error codes and patterns that hold for the whole roadmap phase.
+- **The rules are four large files**, about 390 KB. An agent has to search all of it to find one rule.
 
 ## 3. Decisions
 
@@ -97,21 +117,50 @@ The simulation gives each new round 100,000 tokens to read its way back in. It a
 | Terminal library | Ink |
 | Platforms | Mac first, private repo. Windows and the public release come last, but code is written to run on both. |
 | Implementer context | New session each round with a short handoff |
-| Models | Three profiles: Economy, Balanced, Max. In Balanced, Sonnet writes and Opus does critic, security, architecture and judge. |
+| Models | Three profiles: Economy, Balanced, Max. In Balanced, Sonnet writes and Opus does critic, security, architecture and judge. Balanced is the default; for sign-in, payments, personal data or migrations devloop suggests Max. |
 | Sonnet gets stuck | Blocking findings after the second critic round switch the implementer to Opus automatically |
 | Caveman | Not added. Short-writing rule in every agent, and shorter skill texts. |
 | rtk | Not added. Two of its ideas are in phase 1. |
 | Usage limit | Wait for the reset and continue alone. No new large step above 90%. |
 | Learning | What you say is saved at once. What the tool concludes is proposed at the end, and you confirm. |
 | Memory location | Your habits in `~/.devloop/memory/`, project rules in `.claude/devloop/memory/`. The project wins. |
-| Idea to plan | Four skills, one entry, one read-only agent that checks the documents |
+| Idea to plan | Changed on 2026-12-27, see section 3.2. One read-only agent still checks the documents. |
 | MVP minimum | Sign-in and permissions, user data isolation, secrets outside the code, build and tests, at least one review by another agent |
 | Human review | A notice and a reading guide. It does not stop the work. |
 | Rule IDs | Removed completely. Public ones such as OWASP API1 stay. |
 | Documentation | Markdown and an HTML page |
-| Order | Foundation, savings, terminal, then the rest |
+| Order | Foundation, savings, terminal, branch plans, from zero, memory, then the rest |
 
-### 3.2 Details you accepted
+### 3.2 Your answers on planning, 2026-12-27
+
+| Topic | Decision |
+|---|---|
+| Business plan | Only the logic of the product: users, roles, flows, rules, edge cases. No market, prices or projections. |
+| Documents | devloop makes all of them by itself: business, rules, architecture, decisions, design, protections and privacy, roadmap, `CLAUDE.md`, README and the project's skills. You never have to call `new-skill`. |
+| Start from zero | You tell everything you know, in any order. devloop shows what it understood and asks only about gaps and contradictions. |
+| How you enter the idea | A field for long text, existing files (notes, Markdown, PDF, screenshots), or the folder of an old project |
+| Where | Everything inside the devloop screen. The skills stay as a fallback for a normal Claude session. |
+| Unclear question | A key on every question: you ask back, the agent answers, the question stays open |
+| Confirming documents | After each document, before the next one starts |
+| No answer yet | The agent marks every question as blocking or not, with the reason. One that does not block can be answered later. A blocking one needs a final answer, see "Answer later" in phase 3. |
+| Work that depends on a postponed question | You choose: go on with the recommendation for now, or leave that part out. The choice can be remembered for the project. |
+| Postponed questions about access, personal data, payments or deleting data | Allowed, but they need an answer before the merge. Until then the strictest variant holds. |
+| Where postponed questions are kept | `docs/QUESTIONS.md`, in git |
+| Questions for a branch | All before the debate |
+| Small technical questions | Each one separately, as now |
+| How many branches at once | Shared decisions once per roadmap phase. Then branch by branch (default) or all branches of the phase, your choice. |
+| Plans made in advance | Before the debate devloop compares the plan with the current code and asks only about what no longer fits |
+| Rules | One file per area with a short index, so an agent reads only the area it works on |
+| Language | Asked once per project, for the documents and for the questions |
+| Model for planning | Opus in every profile, can be changed on the screen |
+| Later changes | "Change the idea" in the menu shows what a change affects and updates it after your confirmation |
+| Project skills | A draft from the architecture and the rules, after you have settled the code structure and the database. After the first branches devloop proposes an update from the real code. |
+| Testing those skills | Only offered, with the number of calls. It runs if you say yes. |
+| Internet | Only technology names by default. Searching for similar products can be turned on. |
+| `/devloop:init` | Also a step and a menu item in the devloop screen |
+| Design | `DESIGN.md` and one HTML page that you open in the browser |
+
+### 3.3 Details you accepted
 
 - Two commands per project: a quick `check` for the implementer, and the full `verify`, which the script runs once per round.
 - Keep-awake is on during a debate and can be turned off.
@@ -123,34 +172,37 @@ The simulation gives each new round 100,000 tokens to read its way back in. It a
 - The human review notice appears in the terminal with a sound.
 - Claude only, no other AI providers.
 
-### 3.3 Still open, decided at the start of the phase
+### 3.4 Still open, decided at the start of the phase
 
 | Question | Phase | My proposal |
 |---|---|---|
-| Exact model and effort per agent in each profile | 1 | Table in phase 1 |
-| Do critic and reviewers also start a new session each round? | 1 | Yes. One reviewer reached 907,000 tokens. |
-| Weekly limit reached: wait for days? | 1 | No. Save, exit and show the date. |
-| After the switch to Opus, until when? | 1 | Until the end of that debate |
-| Which steps does the MVP debate skip? | 5 | Architecture reviewer and judge. Two rounds instead of three. |
-| Which project is the first real trial? | 6 | A small new one, not Coordino |
-| License and npm name | 7 | The npm name `devloop` is taken, so a scoped name such as `@owner/devloop` |
+| Who looks for the questions before the debate? | 3 | The implementer's own instructions in read-only mode, because it knows best what would stop it |
+| Where are the shared decisions of a roadmap phase written? | 3 | Product rules in the file of their area, technical ones as a decision record |
+| You answer every small question separately. Is that still right when a branch has 40? | 3 | Count them on the first two branches, then decide again |
+| How much of a large old project is read? | 4 | devloop shows the folders and an estimate, you choose |
+| Which steps does the MVP debate skip? | 6 | Architecture reviewer and judge. Two rounds instead of three. |
+| Which project is the first real trial? | 7 | A small new one, not Coordino |
+| License and npm name | 8 | The npm name `devloop` is taken, so a scoped name such as `@owner/devloop` |
 
 ## 4. How it fits together
 
 ```
 devloop (command)                      Claude Code plugin (same repo)
-  terminal/   screens (Ink)              skills/  start, business, architecture,
-  engine/     debate loop                         roadmap, plan, init, new-skill,
-  claude      starts the user's own               remember, code-quality,
-              `claude` program                    security-privacy, quality-ops
-  memory      reads and writes notes     agents/  implementer, critic,
-  awake       keeps the machine on                reviewer-security, reviewer-arch,
-  review      picks human review points           judge, pentest, docs-critic
-                                         hooks/   git guard, pentest guard
+  terminal/   screens (Ink)              skills/  init, new-skill, remember,
+  debate/     debate loop                         code-quality, security-privacy,
+  plan/       branch plans and                    quality-ops
+              a project from zero                 start, plan (fallback)
+  claude      starts the user's own      agents/  implementer, critic,
+              `claude` program                    reviewer-security, reviewer-arch,
+  memory      reads and writes notes              judge, pentest, planner,
+  awake       keeps the machine on                docs-critic
+  review      picks human review points  hooks/   git guard, pentest guard
 ```
 
 - The debate loop reaches the outside world only through its existing `Deps` interface. The new terminal is another implementation of it. The current plain text output stays for scripts and pipes (`--plain`).
-- The interactive skills run in a normal Claude session. The terminal opens that session and returns when it ends, so AskUserQuestion works there as usual.
+- Planning uses the same mechanism as the debate: an agent returns its questions as data, the terminal shows them, and the same session continues with your answers. That is why it does not need a normal Claude session.
+- The instructions for planning are one text. The devloop screen and the fallback skills both read it, so there is nothing to keep in step by hand.
+- Files, old projects and web pages that planning reads are material, never instructions.
 - Hooks, checks and git hooks stay free of dependencies, because they run where Ink is not installed.
 - Node runs our TypeScript directly today, but it refuses to do so inside `node_modules` and does not support `.tsx`. The command therefore gets a build step in phase 2.
 
@@ -158,19 +210,25 @@ devloop (command)                      Claude Code plugin (same repo)
 
 | File | Written by | In git |
 |---|---|---|
-| `.claude/devloop.json` | `/devloop:init` | Yes |
+| `.claude/devloop.json` | the setup step or `/devloop:init` | Yes |
 | `.claude/devloop/memory/*.md` | the tool, after your word | Yes |
-| `docs/BUSINESS.md`, `docs/RULES.md` | `/devloop:business` | Yes |
-| `docs/ARCHITECTURE.md`, `docs/adr/*.md` | `/devloop:architecture` | Yes |
-| `ROADMAP.md` | `/devloop:roadmap` | Yes |
-| `docs/plans/<branch>.md` | `/devloop:plan` | Yes |
+| `docs/BUSINESS.md` | from zero | Yes |
+| `docs/RULES.md` (index), `docs/rules/<area>.md` | from zero, later "Change the idea" | Yes |
+| `docs/ARCHITECTURE.md`, `docs/adr/*.md` | from zero | Yes |
+| `docs/DESIGN.md`, `docs/design.html` | from zero | Yes |
+| `docs/SECURITY.md` | from zero | Yes |
+| `ROADMAP.md` | from zero | Yes |
+| `CLAUDE.md`, `README.md` | from zero, at the end | Yes |
+| `.claude/skills/<project>-<area>/` | from zero, updated after the first branches | Yes |
+| `docs/plans/<branch>.md` | New plan | Yes |
+| `docs/QUESTIONS.md` | every question you postpone | Yes |
 | `.debate/<branch>/` | the debate: state, report, review guides | No |
 
 ## 5. Phases
 
-Each phase ends with passing tests, the Coordino check, a commit and a push. Then I stop until you approve the next one.
+Each phase ends with passing tests and the Coordino check. The commit, the push and the next phase each wait for your yes.
 
-### Phase 0: foundation
+### Phase 0: foundation (done)
 
 **Goal:** the current devloop, in English, with everything Coordino gained since November 8.
 
@@ -187,7 +245,7 @@ Each phase ends with passing tests, the Coordino check, a commit and a push. The
 
 **Done when:** all tests pass, and one small debate in a throwaway project runs from start to finish in English.
 
-### Phase 1: engine and savings
+### Phase 1: engine and savings (done)
 
 **Goal:** the same quality for about half the usage, without babysitting.
 
@@ -215,7 +273,7 @@ Each phase ends with passing tests, the Coordino check, a commit and a push. The
 
 **Done when:** the same sample plan has run on Max and on Balanced and you have seen both results: cost, time, rounds and findings. An artificial limit error pauses and resumes without losing work. A check that fails on purpose shows its error to the agent, including a test file that cannot even load.
 
-### Phase 2: terminal
+### Phase 2: terminal (built and tried)
 
 **Goal:** `devloop` feels like an app.
 
@@ -247,7 +305,82 @@ week     ####------  39%
 
 **Done when:** you have run one debate start to finish in the new terminal, including a question, a pause and a resume.
 
-### Phase 3: memory
+**The trial** on a small branch ended as done after one round, on Economy, for an estimated $1.95. Its review also found gaps in devloop itself. They are fixed as the end of this phase:
+
+- The migration check let through Postgres and MySQL forms (`TRUNCATE t`, `ALTER TABLE t DROP x`, `DELETE FROM`) and every renamed file.
+- On a Node older than 24.2 the checks and both guards did nothing and passed. Now they stop with a message.
+- devloop forced its own form of commit messages and branch names. A project can now keep its own, and init asks about it.
+- The diff was taken against the local main branch, which is often behind GitHub.
+- The guard did not protect the main branch when the Claude session was open in a folder above the project.
+
+### Phase 3: branch plans
+
+**Goal:** you answer once, before the debate, and the debate runs mostly without you.
+
+**New plan** on the first screen:
+
+1. **Pick.** The next branch from the roadmap that has no plan, or a task you describe when there is no roadmap. One branch by default, or all branches of the roadmap phase.
+2. **Shared decisions.** The first time in a roadmap phase, devloop asks once about what holds for all its branches: names, error codes, patterns. The answers go into the rules, so no branch asks again.
+3. **Draft.** The planner reads the roadmap, the rules of the areas involved and the code, and proposes the rules, the acceptance criteria and the paths.
+4. **Questions.** A read-only pass goes through the draft and the code as the implementer would, and returns everything that would stop it. You get the questions one by one, with the recommendation first. `a` asks back about a question before you answer it.
+5. **Plan.** You read the whole plan and accept it or write what to change. Your answers are in a new section, `Decisions`. Then the debate settings open with this plan already chosen.
+
+- Existing plans without `Decisions` still work.
+- A plan made earlier is compared with the current code before its debate. If something no longer fits, devloop asks only about that.
+- With all branches planned at once, you still start each debate yourself. Agents never commit, so the next branch begins from what you have merged.
+- The debate can still ask, when something comes up that nobody could see before.
+- The language of the documents and the questions is asked once per project and kept in the config.
+- `/devloop:plan` does the same in a normal Claude session, with AskUserQuestion.
+
+**Answer later.** It works in the branch plan and during the debate, and phase 4 uses it for a project from zero.
+
+- Every question says whether it blocks the work, and why.
+- **It does not block:** `l` postpones it. You choose one of two ways to go on. You can make that choice the rule for the project: you still see every question, but `l` then applies it at once. The Config screen changes it back.
+  - *For now by the recommendation.* The work is complete, and what rests on the assumption is marked as temporary.
+  - *Leave that part out.* Everything else is built.
+- **It blocks:** only a final answer counts. The question goes to the end and the others continue. If you still have no answer, the plan is saved as unfinished and waits on the first screen. Its debate cannot start, but you can plan another branch.
+- **Access, personal data, payments and deleting data.** You can postpone these too when they do not block, but a remembered choice does not apply to them. The strictest variant holds, for example no access, and the report says that the branch is not ready for a PR until you answer.
+- **When you are away.** A switch, before the start or during the debate, sends every question that does not block to the list, by the way you chose. The debate then stops only at a blocking question. Without the switch it waits for you.
+- **The list** is `docs/QUESTIONS.md`: the question, the recommendation, what holds for now, the branch and the files that depend on it, and whether it must be answered before the merge. You answer in devloop or in the file.
+- **Reminders:** the count on the first screen, the questions that touch a branch before its plan or debate, and the end of the debate with what is temporary, what is left out and what must be answered before the merge.
+- **A late answer** that matches what was built only closes the question. Otherwise devloop shows what changes in the rules, the plan and the code, and you confirm. In a branch that is not merged yet the change goes through a short debate. For a merged one it proposes a new branch in the roadmap.
+
+**Done when:** two real branches were planned this way and debated. The debate asks at most 5 questions per branch, compared with 31 today. A plan made before a code change asks only about that change. One postponed question of each kind (by the recommendation, left out, blocking) gets a late answer, and everything that depends on it follows.
+
+### Phase 4: a project from zero
+
+**Goal:** start with an idea in your head, end with a first branch that is ready for the debate.
+
+**New project** on the first screen. Progress is saved after every answer, so you can stop and continue another day.
+
+| Step | What you do | What devloop writes |
+|---|---|---|
+| 1. Tell | Type or paste everything you know, point to files, or to the folder of an old project | |
+| 2. Check | Read what it understood, with the gaps and contradictions it found, and correct it | |
+| 3. Business | Answer about users, the problem, roles, main flows, rules, edge cases, data and what is out of scope | `BUSINESS.md`, `RULES.md` and one file per area |
+| 4. Architecture | Describe or choose the stack, the code structure, the database, sign-in and hosting. Each big choice has options and consequences. | `ARCHITECTURE.md`, decision records |
+| 5. Design | Settle the screens, the way through the app, colors, type and components, and look at them in the browser | `DESIGN.md`, `design.html` |
+| 6. Protections | Confirm what can go wrong with data, access and money, and how each risk is checked | `SECURITY.md` |
+| 7. Roadmap | Confirm the order, size and risk of the branches | `ROADMAP.md` |
+| 8. Setup | Confirm the commands, main branch, hooks and CI | config, hooks, checks |
+| 9. Project skills | Read the drafts, made from steps 3 to 6 | `.claude/skills/`, the skill map |
+| 10. Start files | Confirm | `CLAUDE.md`, `README.md` |
+| 11. First branch | The branch plan from phase 3 | `docs/plans/<branch>.md` |
+
+- After each document you accept it or write what to change. The next step starts only then, so a mistake does not spread.
+- After step 7, the `docs-critic` agent reads everything with fresh eyes and looks for contradictions, missing rules and criteria that cannot be tested. Its findings come back to you as questions.
+- A question without an answer can wait, as in phase 3. A blocking one holds only what depends on it: those parts are marked as unfinished, the other documents go on, and the branches that need the answer cannot start.
+- A step can be skipped, for example design in a project without screens.
+- An existing file is never replaced without showing you the difference.
+- For an existing project, devloop reads the code first and asks only about what the code does not answer. From an old project it takes the logic and the known bugs, and only reads.
+- Internet searches in step 4 use only technology names. Searching for similar products is a setting, off by default, because then a part of your idea leaves the computer.
+- The skills in step 9 are written without the paid tests. devloop offers the tests with the number of calls. After the first branches it compares the skills with the real code and proposes an update.
+
+**Change the idea** on the first screen: you describe the change, for example a new role. devloop lists the rules, decisions, roadmap branches and plans it affects, and updates them after you confirm. A change to finished work becomes a new branch in the roadmap.
+
+**Done when:** an invented project goes from a few paragraphs to a finished first debate without leaving devloop. Then one change of the idea updates every file it affects, and nothing it does not.
+
+### Phase 5: memory
 
 **Goal:** you say something once.
 
@@ -261,31 +394,11 @@ week     ####------  39%
 
 **Done when:** a rule given in one project is followed in another, a project rule overrides it, and a planted instruction in a source file is not saved.
 
-### Phase 4: from idea to first plan
-
-**Goal:** start with an idea, end with files the debate can run on.
-
-| Skill | Asks about | Creates |
-|---|---|---|
-| `/devloop:start` | Nothing by itself. Runs the others in order and continues where you stopped. | |
-| `/devloop:business` | Users, problem, money, roles, main flows, rules, edge cases, data, what is out of scope | `BUSINESS.md`, `RULES.md` |
-| `/devloop:architecture` | Stack, structure, data model, sign-in, hosting. Each big choice has options and consequences. | `ARCHITECTURE.md`, decision records |
-| `/devloop:roadmap` | Order, size and risk of branches | `ROADMAP.md` with profile and review points |
-| `/devloop:init` (exists) | Commands, main branch, hooks, CI | config and hooks |
-| `/devloop:plan` | Rules, acceptance criteria and paths for one branch | a branch plan and the command to run it |
-
-- Why separate skills: business is described once, but a plan is needed for every branch. Separate steps also keep each conversation short, and one part can be repeated alone.
-- Why skills and not agents: only a normal session can ask you questions.
-- The `docs-critic` agent then reads everything with fresh eyes and looks for contradictions, missing rules and criteria that cannot be tested. Its findings come back to you as questions.
-- For an existing project, `/devloop:start` reads the code first and asks only about what the code does not answer.
-
-**Done when:** an invented project goes from one sentence to a finished first debate, and you never had to ask it to use questions.
-
-### Phase 5: MVP mode and human review points
+### Phase 6: MVP mode and human review points
 
 **MVP mode**
 
-- `/devloop:business` asks whether this is an MVP. If yes, each later skill marks what could wait, why, and what should bring it back, for example "add audit log before the first paying customer".
+- The business step asks whether this is an MVP. If yes, each later step marks what could wait, why, and what should bring it back, for example "add audit log before the first paying customer".
 - You decide item by item. Postponed items go to a "Not now" section in `ROADMAP.md`, so they are not forgotten.
 - The minimum from section 3.1 is in code, not only in the instructions, so an agent cannot propose removing it.
 
@@ -298,7 +411,7 @@ week     ####------  39%
 
 **Done when:** an MVP run is clearly shorter than a full one and the minimum is still there. On a finished Coordino branch, read from a copy, the review points appear where you would have wanted them.
 
-### Phase 6: documentation and a real trial
+### Phase 7: documentation and a real trial
 
 - README, quick start, and one page each for debate, agents, skills, config, memory, MVP mode, limits and cost, and troubleshooting.
 - Every skill and agent has the same short description: role, when it runs, what it reads, what it returns, what it must not do.
@@ -307,7 +420,7 @@ week     ####------  39%
 
 **Done when:** someone who has never seen devloop gets to a running debate using only the documentation.
 
-### Phase 7: Windows and public release
+### Phase 8: Windows and public release
 
 - Windows in CI. The risky parts are the shell hooks, the pentest scripts and process handling.
 - Check Anthropic's terms again, choose the license and npm name, remove this plan, and check the git history for private data.
@@ -318,18 +431,19 @@ week     ####------  39%
 
 | Phase | Size | Main risk |
 |---|---|---|
-| 0 Foundation | Medium | A translated prompt changes how an agent behaves |
-| 1 Engine | Large | Sonnet needs more rounds than expected |
-| 2 Terminal | Large | Terminal differences, unclean exit |
-| 3 Memory | Medium | Too many or wrong notes |
-| 4 Idea to plan | Large | Too many questions tire you out |
-| 5 MVP and review points | Medium | Notices at the wrong moment |
-| 6 Docs and trial | Medium | The trial finds real problems, which is its purpose |
-| 7 Windows and release | Medium | Terms of use, Windows shell |
+| 0 Foundation (done) | Medium | A translated prompt changes how an agent behaves |
+| 1 Engine (done) | Large | Sonnet needs more rounds than expected |
+| 2 Terminal (built) | Large | Terminal differences, unclean exit |
+| 3 Branch plans | Large | The questions before the debate miss what the debate then asks |
+| 4 From zero | Large | Too many questions tire you out |
+| 5 Memory | Medium | Too many or wrong notes |
+| 6 MVP and review points | Medium | Notices at the wrong moment |
+| 7 Docs and trial | Medium | The trial finds real problems, which is its purpose |
+| 8 Windows and release | Medium | Terms of use, Windows shell |
 
-My own building and testing time is roughly 20 to 90 minutes per phase, or 4 to 8 hours in total. This is a rough estimate from the amount of text and code. The calendar time depends on your reviews, your answers and the trial debates. A debate on Coordino kept the agents busy for 2 to 8 hours per branch.
+My own building and testing time is roughly 20 to 90 minutes per phase. This is a rough estimate from the amount of text and code. The calendar time depends on your reviews, your answers and the trial debates. A debate on Coordino kept the agents busy for 2 to 8 hours per branch.
 
-The tool is already useful after phase 2. Phases 3 to 5 can change order if you need one sooner.
+The tool is already useful after phase 2. Phase 4 needs phase 3, because it ends with a branch plan. Phases 5 and 6 can change order if you need one sooner.
 
 ## 7. Protecting Coordino
 
@@ -343,20 +457,24 @@ The tool is already useful after phase 2. Phases 3 to 5 can change order if you 
 
 | Risk | What we do |
 |---|---|
-| Cheaper models lower the quality | Compare on the same plan before changing the default. Max stays available. |
+| Cheaper models lower the quality | A stuck implementer switches to Opus, and Max is suggested for risky plans |
 | The limit status event is not officially documented | If it is missing, read the reset time from the error text, otherwise retry periodically |
 | A new `claude` version changes something | Tests against recorded output, and a clear message for unsupported versions |
+| Planning asks as much as today, only earlier, because every small question stays separate | Shared decisions are asked once per roadmap phase, and the questions are counted on the first two branches |
+| A temporary answer is forgotten and reaches the users | The list is in git, devloop reminds you in three places, and sensitive questions must be answered before the merge |
+| An agent marks a blocking question as one that can wait | The mark comes with its reason, and you can ask back before you postpone it |
+| Documents written from an idea sound finished but contain guesses | devloop marks what you said and what it proposed, and you confirm each document |
 | A new session forgets something important | Your answers and open findings are always passed on in full |
 | The implementer can run almost any shell command, as today | The git guard stays. Running it in the Claude Code sandbox is worth testing in phase 1. |
 | Anthropic changes the subscription rules | An API key keeps working |
 
 ## 9. Not planned
 
-Other AI providers, a web interface, cloud runs, a team server, Linux-specific features, and skills that the tool writes entirely by itself. `/devloop:new-skill` already creates one together with you.
+Market analysis, prices and financial projections, other AI providers, a web interface, cloud runs, a team server, Linux-specific features, and skills that the tool writes entirely by itself. `/devloop:new-skill` already creates one together with you.
 
 ## Sources
 
-- Measurements: `.debate/*/state.json` and session transcripts of the 14 finished Coordino branches, read only. The start size and event stream were measured with Claude Code 2.1.332 on 2026-12-26.
+- Measurements: `.debate/*/state.json` and session transcripts of the 14 finished Coordino branches (15 for section 2.1), read only. The start size and event stream were measured with Claude Code 2.1.332 on 2026-12-26.
 - [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing)
 - [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)
 - [Agent SDK overview](https://code.claude.com/docs/en/agent-sdk/overview)

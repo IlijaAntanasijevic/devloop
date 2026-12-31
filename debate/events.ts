@@ -22,7 +22,17 @@ type Event = CliResult & {
   message?: { usage?: { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number }; content?: Block[] | string };
 };
 
-export type Listener = { tool(line: string): void; limits(info: LimitInfo): void };
+export type Listener = {
+  tool(line: string): void;
+  limits(info: LimitInfo): void;
+  // The rest of what an agent does: a tool's whole input, what it returned, the agent's own words, and the path of a file it changed.
+  detail?(kind: 'input' | 'result' | 'text' | 'changed', text: string): void;
+  // Without it, stderr of the CLI goes straight to the terminal.
+  stderr?(text: string): void;
+};
+
+// Text from agents goes to the terminal, so escape sequences and other control characters are dropped.
+export const clean = (text: string) => text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\t/g, '  ').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '');
 
 const TWO_WORDS = /^(git|npm|npx|pnpm|yarn|bun|dotnet|cargo|go|make|docker)$/;
 
@@ -43,8 +53,12 @@ export function toolLine(root: string, tool: string, input: Record<string, unkno
   return [tool, detail].filter(Boolean).join(' ') + (contextTokens ? ` · ${Math.round(contextTokens / 1000)}k tokens in context` : '');
 }
 
-const textLength = (content: unknown): number =>
-  typeof content === 'string' ? content.length : Array.isArray(content) ? content.reduce((n, b) => n + (typeof b?.text === 'string' ? b.text.length : 0), 0) : 0;
+const textOf = (content: unknown): string =>
+  typeof content === 'string' ? content : Array.isArray(content) ? content.map((b) => (typeof b?.text === 'string' ? b.text : '')).join('') : '';
+
+// The file path is already in the tool line.
+const inputText = (input: Record<string, unknown> = {}) =>
+  Object.entries(input).flatMap(([k, v]) => (typeof v === 'string' && k !== 'file_path' ? [`${k}: ${v}`] : [])).join('\n');
 
 // Reads the stream-json output of one `claude` run. Unknown events and fields are skipped, so a new CLI version does not break the run.
 export function eventReader(root: string, on: Listener) {
@@ -72,14 +86,18 @@ export function eventReader(root: string, on: Listener) {
       if (b.type === 'tool_use' && b.name && b.name !== 'StructuredOutput') {
         const u = e!.parent_tool_use_id ? undefined : e!.message!.usage;
         on.tool(toolLine(root, b.name, b.input, (u?.input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0)));
+        on.detail?.('input', inputText(b.input));
+        if (/^(Edit|Write)$/.test(b.name) && typeof b.input?.file_path === 'string') on.detail?.('changed', b.input.file_path);
         // A subagent's tools fill its own context, not this one.
         if (b.id && !e!.parent_tool_use_id) labels.set(b.id, contextLabel(b.name, b.input));
       }
+      if (b.type === 'text' && e!.type === 'assistant') on.detail?.('text', textOf([b]));
+      if (b.type === 'tool_result') on.detail?.('result', textOf(b.content));
       const label = b.type === 'tool_result' && labels.get(b.tool_use_id ?? '');
       if (label) {
         const c = (context[label] ??= { calls: 0, chars: 0 });
         c.calls++;
-        c.chars += textLength(b.content);
+        c.chars += textOf(b.content).length;
       }
     }
   }

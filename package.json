@@ -3,12 +3,22 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": { "node": ">=24.2" },
   "bin": { "devloop": "bin/devloop.mjs" },
   "scripts": {
+    "build": "esbuild debate/main.ts terminal/app.tsx --bundle --platform=node --format=esm --target=node24 --packages=external --entry-names=[name] --outdir=dist --log-level=warning",
+    "prepare": "npm run build",
+    "pretest": "npm run build",
     "test": "vitest run"
   },
+  "dependencies": {
+    "ink": "8.0.0",
+    "react": "19.3.1"
+  },
   "devDependencies": {
+    "@types/react": "19.3.4",
+    "esbuild": "0.28.2",
+    "ink-testing-library": "4.0.0",
     "vitest": "5.1.0"
   }
 }

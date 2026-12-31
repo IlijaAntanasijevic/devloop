@@ -22,6 +22,14 @@ async function withTempIndex<T>(root: string, run: (git: (...args: string[]) => 
   }
 }
 
+// Where the branch left the main one. Both copies of main count, because either can be behind:
+// the local one without a pull, the one on origin without a push.
+export async function branchBase(root: string, mainBranch: string): Promise<string> {
+  const git = async (...args: string[]) => (await sh('git', args, { cwd: root })).stdout.trim();
+  const mains = (await git('for-each-ref', '--format=%(refname)', `refs/heads/${mainBranch}`, `refs/remotes/origin/${mainBranch}`)).split('\n').filter(Boolean);
+  return git('merge-base', 'HEAD', ...(mains.length ? mains : [mainBranch]));
+}
+
 // `exclude` is debate.diffExclude: generated files only fill the prompt, nobody reviews them line by line.
 // The glob magic makes `**/x` match x in the root folder too.
 export const workingDiff = (root: string, base: string, exclude: string[]) =>

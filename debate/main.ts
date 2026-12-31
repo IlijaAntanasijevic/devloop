@@ -3,14 +3,15 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { renameSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { CONFIG_FILE, loadConfig } from '../checks/config.mjs';
 import { USAGE, parseCli } from './args.ts';
-import type { Cli } from './args.ts';
+import type { Cli, Effort } from './args.ts';
 import { keepAwake } from './awake.ts';
 import { callClaude } from './claude.ts';
-import { changedPaths, workingDiff } from './diff.ts';
+import { branchBase, changedPaths, workingDiff } from './diff.ts';
+import type { Listener } from './events.ts';
 import { limitsFromText, readLimits } from './limits.ts';
 import { commitMessage, newState, runDebate } from './loop.ts';
 import { parsePlan } from './plan.ts';
@@ -72,89 +73,65 @@ export async function stats(branch?: string): Promise<number> {
   return 0;
 }
 
-// Returns the exit code: 0 done, 1 cannot start, 2 stopped or paused.
-export async function debate(argv: string[], pluginRoot: string): Promise<number> {
-  let cli: Cli;
-  try {
-    cli = parseCli(argv);
-  } catch (e) {
-    console.error(`${(e as Error).message}\n\n${USAGE}`);
-    return 1;
-  }
-  if (cli.help) {
-    console.log(USAGE);
-    return 0;
-  }
-  const { plan: planArg, profile: profileArg, effort, securityEffort } = cli;
+// `problem` is why a debate cannot start here; `saved` is the state of the branch's last debate.
+export type Project = { root: string; cfg: ReturnType<typeof loadConfig>; branch: string; dir: string; problem: string | null; saved?: State };
 
+export async function openProject(): Promise<Project> {
   const root = await projectDir();
   const cfg = loadConfig(root);
-  if (!cfg.verify) {
-    console.error(`${CONFIG_FILE} has no verify command; run /devloop:init in this project.`);
-    return 1;
-  }
   const branch = await git(root, 'branch', '--show-current');
-  if (!branch || branch === cfg.mainBranch) {
-    console.error(`The debate loop runs only on a feature branch, not on ${cfg.mainBranch}.`);
-    return 1;
-  }
-  const profiles: Record<string, Profile> = cfg.debate.profiles;
-  const configured = profileArg ?? cfg.debate.profile;
-  if (!Object.hasOwn(profiles, configured)) {
-    console.error(`Unknown profile "${configured}"; use one of: ${Object.keys(profiles).join(', ')}.`);
-    return 1;
-  }
-  const noOriginHead = await originHeadProblem(root, cfg.mainBranch);
-  if (noOriginHead) {
-    console.error(noOriginHead);
-    return 1;
-  }
-  const planText = await readFile(resolve(process.cwd(), planArg), 'utf8');
-  const plan = parsePlan(planText, cfg.plan);
-
   const dir = branchDir(root, cfg, branch);
+  let problem: string | null;
+  if (!cfg.verify) problem = `${CONFIG_FILE} has no verify command; run /devloop:init in this project.`;
+  else if (!branch || branch === cfg.mainBranch) problem = `The debate loop runs only on a feature branch, not on ${cfg.mainBranch}.`;
+  else problem = await originHeadProblem(root, cfg.mainBranch);
+  let saved: State | undefined;
+  try {
+    if (branch) saved = JSON.parse(await readFile(join(dir, 'state.json'), 'utf8'));
+  } catch {
+    // no saved state: fresh start
+  }
+  return { root, cfg, branch, dir, problem, saved };
+}
+
+export function unknownProfile(cfg: Project['cfg'], name: string): string | null {
+  const known = Object.keys(cfg.debate.profiles);
+  return known.includes(name) ? null : `Unknown profile "${name}"; use one of: ${known.join(', ')}.`;
+}
+
+export function freshState(p: Project, pluginRoot: string, planText: string, planPath: string, profile: string): State {
+  const { maxRounds, budgetStepUsd } = p.cfg.debate;
+  const profiles: Record<string, Profile> = p.cfg.debate.profiles;
+  const project = projectText(p.cfg, `node "${join(pluginRoot, 'bin/devloop.mjs')}"`);
+  return { ...newState(planText, p.branch, { project, maxRounds, budgetStepUsd, profile, agents: profiles[profile] }), planPath };
+}
+
+// What a debate shows and asks; the plain terminal and the full-screen one both implement it.
+export type Ui = Pick<Deps, 'ask' | 'answer' | 'log' | 'waitUntil'> & {
+  listen(name: string): Omit<Listener, 'limits'>;
+  // Lets the terminal follow the calls, the checks and the saved state, and pause the debate.
+  watch?(deps: Deps, state: State): Deps;
+};
+export type RunOptions = { pluginRoot: string; keepAwake: boolean; effort?: Effort; securityEffort?: Effort };
+export type Outcome = { code: number; text: string };
+
+// Runs a debate to its end or pause. Exit code 0 done, 2 stopped or paused.
+export async function run(p: Project, state: State, o: RunOptions, ui: Ui): Promise<Outcome> {
+  const { root, cfg, dir } = p;
+  const { paths } = parsePlan(state.plan, cfg.plan);
   await mkdir(dir, { recursive: true });
   const statePath = join(dir, 'state.json');
   const reportPath = join(dir, 'report.md');
 
-  const term = terminal(process.stdin, process.stdout);
-  if (effort) term.log(`Effort: ${effort} for every agent (--effort).`);
-  if (securityEffort) term.log(`Effort: ${securityEffort} for reviewer-security and /security-review (--security-effort).`);
-
-  const fresh = (profile: string) =>
-    newState(planText, branch, {
-      project: projectText(cfg, `node "${join(pluginRoot, 'bin/devloop.mjs')}"`),
-      maxRounds: cfg.debate.maxRounds,
-      budgetStepUsd: cfg.debate.budgetStepUsd,
-      profile,
-      agents: profiles[profile],
-    });
-  let saved: State | undefined;
-  try {
-    saved = JSON.parse(await readFile(statePath, 'utf8'));
-  } catch {
-    // no saved state: fresh start
-  }
-  let state: State;
-  if (saved && (await term.ask(`There is a started debate on branch ${branch} (phase ${saved.phase}, round ${saved.round}).`, { r: 'resume', f: 'start fresh' })) === 'r') {
-    // The defaults fill what a state from an older devloop does not have; --profile changes the rest of a resumed debate.
-    state = { ...fresh(configured), ...saved };
-    if (profileArg) Object.assign(state, { profile: profileArg, agents: structuredClone(profiles[profileArg]), switched: undefined });
-  } else {
-    const risky = profileArg || configured === 'max' ? [] : riskyTopics(planText);
-    const max = risky.length > 0 && (await term.ask(`The plan touches ${risky.join(', ')}. The Max profile is suggested for that.`, { m: 'use max', k: `keep ${configured}` })) === 'm';
-    state = fresh(max ? 'max' : configured);
-  }
-  term.log(`Profile: ${state.profile}. ${Object.entries(state.agents).map(([name, a]) => `${name} ${a.model} ${a.effort}`).join(', ')}.`);
-
+  const calls = new AbortController();
   let limits: Limits = {};
-  const callAgent = callClaude(root, { pluginDir: pluginRoot, effortAll: effort, securityEffort }, (name) => ({
-    tool: (line) => term.activity(`${name}: ${line}`),
+  const callAgent = callClaude(root, { pluginDir: o.pluginRoot, effortAll: o.effort, securityEffort: o.securityEffort, signal: calls.signal }, (name) => ({
+    ...ui.listen(name),
     limits: (info) => (limits = readLimits(info, limits)),
   }));
-  const base = () => git(root, 'merge-base', cfg.mainBranch, 'HEAD');
+  const base = () => branchBase(root, cfg.mainBranch);
 
-  const deps: Deps = {
+  let deps: Deps = {
     async callAgent(req) {
       try {
         return await callAgent(req);
@@ -166,7 +143,7 @@ export async function debate(argv: string[], pluginRoot: string): Promise<number
       }
     },
     limits: () => limits,
-    waitUntil: term.waitUntil,
+    waitUntil: ui.waitUntil,
     verify: () => runCheck(root, dir, 'verify', cfg.verify),
     // New files are part of the diff itself, generated files are left out.
     async diff() {
@@ -175,9 +152,9 @@ export async function debate(argv: string[], pluginRoot: string): Promise<number
     async changedPaths() {
       return changedPaths(root, await base());
     },
-    skillText: (names) => skillText(root, pluginRoot, names),
-    ask: term.ask,
-    answer: term.answer,
+    skillText: (names) => skillText(root, o.pluginRoot, names),
+    ask: ui.ask,
+    answer: ui.answer,
     newId: randomUUID,
     async save(s) {
       // Written aside and renamed, so a crash never leaves half a state; synchronous, because both reviewers save.
@@ -185,29 +162,85 @@ export async function debate(argv: string[], pluginRoot: string): Promise<number
       renameSync(`${statePath}.tmp`, statePath);
       writeFileSync(reportPath, renderReport(s));
     },
-    log: term.log,
+    log: ui.log,
   };
+  deps = ui.watch?.(deps, state) ?? deps;
 
-  if (cfg.debate.keepAwake) keepAwake(term.log);
-  let result: State;
+  const letSleep = o.keepAwake ? keepAwake(ui.log) : () => {};
   try {
-    result = await runDebate(state, plan.paths, deps, cfg.skills);
+    const result = await runDebate(state, paths, deps, cfg.skills);
+    let next = '';
+    if (result.phase === 'done') {
+      try {
+        next = nextSteps(result, state.planPath || 'of this debate', cfg.docs.rules, await commitMessage(result, deps, cfg.git));
+      } catch (e) {
+        if (!(e instanceof Stop || e instanceof Pause)) throw e;
+        next = `The commit message proposal was skipped: ${e.message}`;
+      }
+    }
+    return { code: result.phase === 'done' ? 0 : 2, text: `Outcome: ${result.phase}${result.stopReason ? ` (${result.stopReason})` : ''}\nReport: ${reportPath}${next ? `\n\n${next}` : ''}` };
   } catch (e) {
     if (!(e instanceof Pause)) throw e;
-    term.close();
-    console.log(`\nPaused: ${e.message}.\nEverything so far is saved. Start the same command after that and choose resume.`);
-    return 2;
+    return { code: 2, text: `Paused: ${e.message}.\nEverything so far is saved. To go on, start devloop again and choose resume.` };
+  } finally {
+    // One reviewer can end the debate while the other still runs; it must not go on in the background.
+    calls.abort();
+    letSleep();
   }
-  let next = '';
-  if (result.phase === 'done') {
-    try {
-      next = nextSteps(result, planArg, cfg.docs.rules, await commitMessage(result, deps, cfg.git));
-    } catch (e) {
-      if (!(e instanceof Stop || e instanceof Pause)) throw e;
-      next = `The commit message proposal was skipped: ${e.message}`;
-    }
+}
+
+// The options, or an exit code when there is nothing to run.
+export function readCli(argv: string[]): Exclude<Cli, { help: true }> | number {
+  try {
+    const cli = parseCli(argv);
+    if (!cli.help) return cli;
+    console.log(USAGE);
+    return 0;
+  } catch (e) {
+    console.error(`${(e as Error).message}\n\n${USAGE}`);
+    return 1;
   }
+}
+
+// `devloop debate --plain`. Returns the exit code: 0 done, 1 cannot start, 2 stopped or paused.
+export async function debate(argv: string[], pluginRoot: string): Promise<number> {
+  const cli = readCli(argv);
+  if (typeof cli === 'number') return cli;
+  const { profile: profileArg, effort, securityEffort } = cli;
+
+  const p = await openProject();
+  const profiles: Record<string, Profile> = p.cfg.debate.profiles;
+  const configured = profileArg ?? p.cfg.debate.profile;
+  const problem = unknownProfile(p.cfg, configured) ?? p.problem;
+  if (problem) {
+    console.error(problem);
+    return 1;
+  }
+  const planPath = resolve(process.cwd(), cli.plan);
+  const planText = await readFile(planPath, 'utf8');
+  parsePlan(planText, p.cfg.plan);
+  const fresh = (profile: string) => freshState(p, pluginRoot, planText, relative(p.root, planPath), profile);
+
+  const term = terminal(process.stdin, process.stdout);
+  if (effort) term.log(`Effort: ${effort} for every agent (--effort).`);
+  if (securityEffort) term.log(`Effort: ${securityEffort} for reviewer-security and /security-review (--security-effort).`);
+
+  const { saved } = p;
+  let state: State;
+  if (saved && (await term.ask(`There is a started debate on branch ${p.branch} (phase ${saved.phase}, round ${saved.round}).`, { r: 'resume', f: 'start fresh' })) === 'r') {
+    // The defaults fill what a state from an older devloop does not have; --profile changes the rest of a resumed debate.
+    state = { ...fresh(configured), ...saved };
+    if (profileArg) Object.assign(state, { profile: profileArg, agents: structuredClone(profiles[profileArg]), switched: undefined });
+  } else {
+    const risky = profileArg || configured === 'max' ? [] : riskyTopics(planText);
+    const max = risky.length > 0 && (await term.ask(`The plan touches ${risky.join(', ')}. The Max profile is suggested for that.`, { m: 'use max', k: `keep ${configured}` })) === 'm';
+    state = fresh(max ? 'max' : configured);
+  }
+  term.log(`Profile: ${state.profile}. ${Object.entries(state.agents).map(([name, a]) => `${name} ${a.model} ${a.effort}`).join(', ')}.`);
+
+  const ui: Ui = { ...term, listen: (name) => ({ tool: (line) => term.activity(`${name}: ${line}`) }) };
+  const { code, text } = await run(p, state, { pluginRoot, keepAwake: p.cfg.debate.keepAwake, effort, securityEffort }, ui);
   term.close();
-  console.log(`\nOutcome: ${result.phase}${result.stopReason ? ` (${result.stopReason})` : ''}\nReport: ${reportPath}${next ? `\n\n${next}` : ''}`);
-  return result.phase === 'done' ? 0 : 2;
+  console.log(`\n${text}`);
+  return code;
 }

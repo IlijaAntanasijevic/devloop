@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, realpathSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,14 @@ const tempDir = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), pref
 const GIT = DEFAULTS.git;
 
 describe('config.mjs', () => {
+  it('stops on a Node without import.meta.main instead of passing every check', () => {
+    const dir = tempDir('old-node-');
+    for (const f of ['config.mjs', 'commits.mjs']) write(dir, f, readFileSync(script(f), 'utf8').replaceAll('import.meta.main', 'undefined'));
+    const r = spawnSync('node', [join(dir, 'commits.mjs'), '--branch', 'bad'], { cwd: dir, encoding: 'utf8', env: cleanEnv });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('needs Node 24.2 or newer');
+  });
+
   it('without .claude/devloop.json gives the defaults', () => {
     expect(loadConfig(tempDir('cfg-'))).toEqual(DEFAULTS);
   });
@@ -84,6 +92,11 @@ describe('commits.mjs checkSubject', () => {
     const git = { ...GIT, commitTypes: ['add', 'fix'] };
     expect(checkSubject('add(guests): x', git)).toBeNull();
     expect(checkSubject('feat(guests): x', git)).toContain('add, fix');
+  });
+
+  it('empty values leave the form of messages and branches to the project', () => {
+    expect(checkSubject('Show <1m for short workouts', { ...GIT, commitTypes: [] })).toBeNull();
+    expect(checkBranch('v3', { ...GIT, branch: '' })).toBeNull();
   });
 });
 
@@ -157,11 +170,17 @@ describe('migrations.mjs findContract', () => {
     'DROP TABLE Guests;', 'drop table guests', 'DROP COLUMN Name', 'DROP INDEX IX_A ON T', 'ALTER TABLE T DROP CONSTRAINT FK_A',
     'DROP VIEW v', 'DROP PROCEDURE p', 'DROP FUNCTION f', 'DROP SCHEMA s', "EXEC sp_rename 'T.A', 'B'", 'ALTER TABLE T ALTER COLUMN A int NOT NULL',
     'TRUNCATE TABLE T', 'truncate  table T', '  DROP   TABLE IF EXISTS T',
+    // Postgres and MySQL forms.
+    'TRUNCATE sets;', 'TRUNCATE "sets" CASCADE;', 'ALTER TABLE sets DROP weight;', 'ALTER TABLE sets\n  ADD a int,\n  DROP IF EXISTS weight;',
+    'DELETE FROM sets;', 'ALTER TABLE sets RENAME weight TO kg;', 'ALTER TABLE sets ALTER weight TYPE text;', 'ALTER TABLE sets DISABLE ROW LEVEL SECURITY;',
+    'DROP TYPE mood;', 'DROP POLICY own_rows ON sets;', 'DROP MATERIALIZED VIEW v;', "SELECT '--'; DROP TABLE T", "EXECUTE 'DROP TABLE T'", '/*!50000 DROP TABLE T */',
   ])('flags %s', (sql) => expect(findContract(sql)).toHaveLength(1));
 
   it.each([
     'CREATE TABLE T (A int);', 'ALTER TABLE T ADD B int;', 'CREATE INDEX IX ON T(A);', 'INSERT INTO T VALUES (1);', 'SELECT dropdown FROM T;',
     '-- DROP TABLE T', '   -- DROP COLUMN A', '--DROP TABLE T', '',
+    'SELECT 1; -- DROP TABLE T', "/* don't\n DROP TABLE T */ SELECT 1;", 'ALTER TABLE T ALTER a DROP NOT NULL;', 'ALTER TABLE T ALTER a DROP DEFAULT;',
+    'CREATE TABLE T (a int REFERENCES U ON DELETE CASCADE);', 'GRANT SELECT, TRUNCATE ON T TO u;',
   ])('ignores %j', (sql) => expect(findContract(sql)).toEqual([]));
 
   it('returns line numbers and trimmed text', () => {
@@ -204,6 +223,15 @@ describe('migrations.mjs findContract', () => {
     it('passes for a safe migration and for a non-.sql file', () => {
       expect(run(setup('CREATE TABLE T (A int);\n')).status).toBe(0);
       expect(run(setup('DROP TABLE Guests;\n', 'notes.md')).status).toBe(0);
+    });
+
+    it('reads a renamed migration too', () => {
+      const repo = setup('CREATE TABLE T (A int);\nCREATE TABLE U (A int);\n');
+      git(repo.dir, 'mv', 'backend/Migrations/001.sql', 'backend/Migrations/002.sql');
+      write(repo.dir, 'backend/Migrations/002.sql', 'CREATE TABLE T (A int);\nCREATE TABLE U (A int);\nDROP TABLE V;\n');
+      git(repo.dir, 'add', '-A');
+      git(repo.dir, 'commit', '-q', '-m', 'feat(db): rename');
+      expect(run({ ...repo, base: repo.head, head: sha(repo.dir) }).status).toBe(1);
     });
 
     it('treats an empty LABELS as no labels', () => {

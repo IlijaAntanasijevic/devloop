@@ -1,4 +1,5 @@
 // Conventional Commits and branch names from git.commitTypes and git.branch in the config. One script for CI and the commit-msg hook.
+// Empty values turn a check off, for a project that has its own form.
 //   --msg-file <path>       commit-msg hook
 //   --range <base>..<head>  CI: every non-merge commit of the PR
 //   --branch <name>         CI: branch name
@@ -7,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { loadConfig } from './config.mjs';
 
 export function checkSubject(subject, git = loadConfig().git) {
+  if (!git.commitTypes.length) return null;
   if (!new RegExp(`^(${git.commitTypes.join('|')})\\([a-z0-9-]+\\)!?: \\S`).test(subject)) return `not in the form type(scope): description (types: ${git.commitTypes.join(', ')})`;
   // Commit messages are English, like the code, so the history reads the same for everyone.
   if (/(?![a-z])\p{L}/iu.test(subject)) return 'the message is in English, with the letters a-z only';

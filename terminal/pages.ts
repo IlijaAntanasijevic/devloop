@@ -1,0 +1,110 @@
+// The text screens: report, memory, config and help. All of them are markdown shown by the same page.
+import { readFileSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { CONFIG_FILE } from '../checks/config.mjs';
+import { clean } from '../debate/events.ts';
+import type { Project } from '../debate/main.ts';
+
+export type TextLine = { text: string; bold?: boolean };
+
+// Enough markdown for the terminal: headings and table headers bold, table rows as one line, no markers.
+// shortcut: no nested lists, links or code colors, use a markdown library if the pages ever need them.
+export function markdownLines(markdown: string): TextLine[] {
+  const plain = (s: string) => s.replace(/\*\*|`|<\/?(details|summary)>/g, '').replace(/^_(.*)_$/, '$1');
+  const source = clean(markdown).split('\n');
+  const separator = (l = '') => /^\|(\s*:?-+:?\s*\|)+\s*$/.test(l);
+  let code = false;
+  return source.flatMap((line, i): TextLine[] => {
+    if (line.startsWith('```')) {
+      code = !code;
+      return [];
+    }
+    if (code) return [{ text: `  ${line}` }];
+    if (separator(line)) return [];
+    if (line.startsWith('|')) {
+      const cells = line.replace(/^\||\|\s*$/g, '').split(/(?<!\\)\|/).map((c) => plain(c.trim().replace(/\\\|/g, '|')));
+      return [{ text: cells.filter(Boolean).join(' · '), bold: separator(source[i + 1]) }];
+    }
+    const heading = /^#+\s+(.*)$/.exec(line);
+    return [heading ? { text: plain(heading[1]), bold: true } : { text: plain(line) }];
+  });
+}
+
+const read = (path: string) => {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return undefined;
+  }
+};
+
+export const reportText = (p: Project) => read(join(p.dir, 'report.md')) ?? 'No debate on this branch yet.';
+
+export function memoryText(p: Project, home = homedir()): string {
+  const notes = (title: string, dir: string, shown: string) => {
+    let files: string[] = [];
+    try {
+      files = readdirSync(dir).filter((f) => f.endsWith('.md')).sort();
+    } catch {
+      // no folder yet
+    }
+    return [`## ${title}`, shown, '', ...(files.length ? files.map((f) => `### ${f}\n\n${read(join(dir, f)) ?? ''}`) : ['No notes.']), ''].join('\n');
+  };
+  return [
+    'The agents do not read these notes yet, and devloop does not write them yet.',
+    '',
+    notes('Your habits', join(home, '.devloop/memory'), '~/.devloop/memory'),
+    notes('Rules of this project', join(p.root, '.claude/devloop/memory'), '.claude/devloop/memory'),
+  ].join('\n');
+}
+
+export function configText(p: Project): string {
+  const flat = (v: unknown, path = ''): [string, string][] =>
+    v !== null && typeof v === 'object' && !Array.isArray(v)
+      ? Object.entries(v).flatMap(([k, x]) => flat(x, path ? `${path}.${k}` : k))
+      : [[path, typeof v === 'string' ? v : JSON.stringify(v)]];
+  const own = new Map(flat(JSON.parse(read(join(p.root, CONFIG_FILE)) ?? '{}')));
+  const rows = flat(p.cfg);
+  const list = (of: [string, string][]) => (of.length ? of.map(([k, v]) => `${k}: ${v || 'none'}`).join('\n') : 'Nothing.');
+  return [
+    `To change a value, run /devloop:init in a Claude session of this project, or edit ${CONFIG_FILE}.`,
+    `\n## Set by this project\n\n${list(rows.filter(([k]) => own.has(k)))}`,
+    `\n## Defaults\n\n${list(rows.filter(([k]) => !own.has(k)))}`,
+  ].join('\n');
+}
+
+export const HELP = `## Keys
+
+Everywhere: arrows move, enter confirms, esc goes back, ? opens this help, ctrl+c quits.
+Long text: arrows, page up, page down, home and end scroll.
+Before a run: left and right change a value, tab moves between model and effort.
+During a run: p pauses after the current step, v shows everything the agent does.
+A question: arrows, or its number or letter, pick an answer; enter sends it; page up and page down scroll it.
+
+## How a debate runs
+
+1. Implement and Critique: the implementer writes, verify runs, the critic looks for problems. It repeats until nothing blocking is left.
+2. Review: the security and the architecture reviewer, side by side. The implementer answers and the judge decides.
+3. Checks: /code-review and /security-review, one round of fixes and the last verify.
+
+After the last allowed round you decide about every finding that is still open. Agents never commit; at the end you get a suggested commit message.
+
+## Pause and quit
+
+p lets the current step finish, saves and stops. Resume is on the first screen.
+ctrl+c during a run stops at once. The step that was running is repeated after a resume, the earlier ones are saved.
+
+## Usage limits
+
+From 90% of the 5-hour limit no new call starts. The debate waits for the reset and continues alone. When the weekly limit is reached it saves and stops.
+
+## Commands
+
+devloop: this terminal
+devloop debate <plan.md>: straight to the settings for that plan; --help lists the options
+devloop debate --plain <plan.md>: text output, also used in scripts and pipes
+devloop stats [branch]: cost, tokens and time per agent
+devloop check, devloop verify: the project's quick and full check
+devloop pentest: the pentest agent
+`;

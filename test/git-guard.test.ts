@@ -1,12 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, realpathSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../checks/config.mjs';
 import { check, IMPLEMENTER_GIT_DENY } from '../hooks/git-guard.mjs';
-import { cleanEnv, write } from './gitrepo.ts';
+import { cleanEnv, git, write } from './gitrepo.ts';
 
 const script = fileURLToPath(new URL('../hooks/git-guard.mjs', import.meta.url));
 
@@ -195,6 +195,21 @@ describe('git-guard.mjs as a hook process', () => {
   it('exits 0 for an allowed call', () => {
     expect(hook({ tool_name: 'Bash', tool_input: { command: 'git status' }, cwd: project }).status).toBe(0);
     expect(hook({ tool_name: 'Read', tool_input: {} }).status).toBe(0);
+  });
+
+  it('a session in a folder above the repo follows the rules of the repo', () => {
+    const outer = realpathSync(mkdtempSync(join(tmpdir(), 'guard-outer-')));
+    const inner = join(outer, 'app');
+    mkdirSync(inner);
+    git(inner, 'init', '-q', '-b', 'v1');
+    write(inner, '.claude/devloop.json', '{ "mainBranch": "v1" }');
+    const status = (command: string, cwd = outer) => hook({ tool_name: 'Bash', tool_input: { command }, cwd }, outer).status;
+    for (const c of ['cd app && git push origin v1', '(cd app; git push origin v1)', 'git -C app push origin v1', `cd ${inner}\ngit push origin HEAD:v1`]) expect(status(c), c).toBe(2);
+    expect(status('git push origin v1', inner)).toBe(2);
+    expect(status('cd app && git push origin feat/x-y')).toBe(0);
+    // Another repo or no repo: the session's own config, here the defaults.
+    expect(status('git push origin main')).toBe(2);
+    expect(status('git push origin v1')).toBe(0);
   });
 
   it('a broken config blocks instead of letting git through', () => {

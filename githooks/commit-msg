@@ -1,3 +1,5 @@
 #!/bin/sh
 # Conventional Commit, the same script as CI.
-exec node "$(git rev-parse --show-toplevel)/tools/checks/commits.mjs" --msg-file "$1"
+root="$(git rev-parse --show-toplevel)"
+# A Claude session can be open in another folder, whose config must not count here.
+CLAUDE_PROJECT_DIR="$root" node "$root/tools/checks/commits.mjs" --msg-file "$1"

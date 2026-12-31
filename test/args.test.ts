@@ -22,6 +22,11 @@ describe('debate command line', () => {
     expect(USAGE).toContain('--security-effort');
   });
 
+  it('--plain is accepted; the command itself picks the terminal', () => {
+    expect(parseCli(['--plain', 'p.md'])).toEqual({ help: false, plan: 'p.md' });
+    expect(USAGE).toContain('--plain');
+  });
+
   it('--help and -h need no plan', () => {
     expect(parseCli(['--help'])).toEqual({ help: true });
     expect(parseCli(['-h'])).toEqual({ help: true });

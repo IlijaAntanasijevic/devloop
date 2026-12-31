@@ -2,8 +2,10 @@
 // It works with the defaults even without .claude/devloop.json. Without branch protection on the remote,
 // this and the git hooks are what keep the main branch clean. Exit 2 blocks the call and shows stderr to Claude.
 import { execFileSync } from 'node:child_process';
-import { resolve } from 'node:path';
-import { loadConfig } from '../checks/config.mjs';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { CONFIG_FILE, loadConfig } from '../checks/config.mjs';
 
 export const IMPLEMENTER = 'devloop:implementer';
 
@@ -18,6 +20,20 @@ function tokens(segment) {
   return (segment.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((t) => t.replace(/^(["'])(.*)\1$/, '$2'));
 }
 
+const into = (dir, path) => resolve(dir, path.replace(/^~(?=\/|$)/, homedir()));
+
+// The rules of the repo the command runs in: the session can be open in a folder above it.
+function configFor(dir) {
+  try {
+    const root = execFileSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (!existsSync(join(root, CONFIG_FILE))) return loadConfig();
+    dir = root;
+  } catch {
+    return loadConfig();
+  }
+  return loadConfig(dir);
+}
+
 // Splits `git [-C dir] [-c k=v] <sub> args` out of one shell segment.
 function gitCall(words, cwd) {
   const at = words.findIndex((w) => w === 'git' || w.endsWith('/git'));
@@ -25,7 +41,7 @@ function gitCall(words, cwd) {
   let dir = cwd;
   const config = [];
   for (let i = at + 1; i < words.length; i++) {
-    if (words[i] === '-C') dir = resolve(dir, words[++i] ?? '');
+    if (words[i] === '-C') dir = into(dir, words[++i] ?? '');
     else if (words[i] === '-c') config.push(words[++i] ?? '');
     else if (!words[i].startsWith('-')) return { sub: words[i], args: words.slice(i + 1), dir, config };
   }
@@ -51,16 +67,22 @@ function currentBranch(dir) {
   }
 }
 
-export function check(event, branchOf = currentBranch, cfg = loadConfig()) {
-  const { tool_name: tool, tool_input: input = {}, agent_type: agent, cwd = process.cwd() } = event;
+// `fixed` replaces the project's config in tests.
+export function check(event, branchOf = currentBranch, fixed) {
+  const { tool_name: tool, tool_input: input = {}, agent_type: agent } = event;
+  let { cwd = process.cwd() } = event;
   if (tool !== 'Bash') return null;
-  const main = cfg.mainBranch;
   const cmd = String(input.command ?? '');
   if (/\bgh\s+pr\s+merge\b/.test(cmd)) return 'Only the owner merges a PR.';
   for (const segment of cmd.split(/&&|\|\||[;|\n]/)) {
-    const git = gitCall(tokens(segment), cwd);
+    const words = tokens(segment.replace(/^[\s({]+|[\s)}]+$/g, ''));
+    // shortcut: a folder in a variable (`cd "$DIR"`) is not followed; then the session's config counts.
+    if (words[0] === 'cd') cwd = into(cwd, words[1] ?? '~');
+    const git = gitCall(words, cwd);
     if (!git) continue;
     const { sub, args, dir } = git;
+    const cfg = fixed ?? configFor(dir);
+    const main = cfg.mainBranch;
     if (changesHooksPath(git, cfg.git.hooksPath)) return 'Changing core.hooksPath is not allowed; the git hooks protect the main branch.';
     if (agent === IMPLEMENTER && IMPLEMENTER_GIT_DENY.includes(sub)) return `The implementer does not run git ${sub}; commits and branches belong to the owner.`;
     if (sub === 'commit' || sub === 'push') {

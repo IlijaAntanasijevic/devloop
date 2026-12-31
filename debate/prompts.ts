@@ -78,4 +78,4 @@ export const REVIEW_NEXT =
 export const JUDGE =
   '# Task\n\nDecide on every finding below (findings of both reviewers, the author\'s response, the current code). Return JSON by the schema, with a decision for every `id`.' + ASK;
 export const commit = (types: string[], branch: string) =>
-  `# Task\n\n${NEW_SESSION} The debate is done and verify is green. Propose the commit subject for all changes of the branch against the main branch: one line \`type(scope): description\` by Conventional Commits, in English, with a type from: ${types.join(', ')}; type and scope follow the branch name (\`${branch}\`) and the plan. Do not commit. Return JSON by the schema.` + ASK;
+  `# Task\n\n${NEW_SESSION} The debate is done and verify is green. Propose the commit subject for all changes of the branch (\`${branch}\`) against the main branch: one line ${types.length ? `\`type(scope): description\` by Conventional Commits, in English, with a type from: ${types.join(', ')}; type and scope follow the branch name and the plan` : 'in the form that the project rules and \`git log\` use'}. Do not commit. Return JSON by the schema.` + ASK;

@@ -3,7 +3,7 @@ import { PHASE } from './types.ts';
 import type { State } from './types.ts';
 
 const k = (tokens: number) => (tokens < 1000 ? String(Math.round(tokens)) : `${Math.round(tokens / 1000)}k`);
-const time = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)}s` : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`);
+export const time = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)}s` : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`);
 
 function table(rows: string[][]): string {
   const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));

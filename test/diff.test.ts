@@ -1,9 +1,42 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../checks/config.mjs';
-import { changedPaths, workingDiff } from '../debate/diff.ts';
+import { branchBase, changedPaths, workingDiff } from '../debate/diff.ts';
 import { commit, git, sha, tempRepo, write } from './gitrepo.ts';
 
 const EXCLUDE = DEFAULTS.debate.diffExclude;
+
+describe('branchBase', () => {
+  // main: old -> pushed; the branch starts at `pushed`.
+  const repo = () => {
+    const dir = tempRepo('base-');
+    commit(dir, 'chore(repo): old');
+    const old = sha(dir);
+    commit(dir, 'chore(repo): pushed');
+    const pushed = sha(dir);
+    git(dir, 'checkout', '-q', '-b', 'feat/x-y');
+    commit(dir, 'feat(x): work');
+    return { dir, old, pushed };
+  };
+
+  it('is right when the local main is behind origin, and the other way round', async () => {
+    const { dir, old, pushed } = repo();
+    git(dir, 'update-ref', 'refs/remotes/origin/main', pushed);
+    git(dir, 'update-ref', 'refs/heads/main', old);
+    expect(await branchBase(dir, 'main')).toBe(pushed);
+    git(dir, 'update-ref', 'refs/remotes/origin/main', old);
+    git(dir, 'update-ref', 'refs/heads/main', pushed);
+    expect(await branchBase(dir, 'main')).toBe(pushed);
+  });
+
+  it('works with only one of them and names a main branch that does not exist', async () => {
+    const { dir, pushed } = repo();
+    expect(await branchBase(dir, 'main')).toBe(pushed);
+    git(dir, 'update-ref', 'refs/remotes/origin/main', pushed);
+    git(dir, 'branch', '-q', '-D', 'main');
+    expect(await branchBase(dir, 'main')).toBe(pushed);
+    await expect(branchBase(dir, 'trunk')).rejects.toThrow('trunk');
+  });
+});
 
 describe('workingDiff and changedPaths', () => {
   const repo = () => {
