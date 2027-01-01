@@ -18,8 +18,8 @@ export const DEFAULTS = {
   verify: '',
   check: '',
   docs: { rules: [], protections: '', adr: '', locked: [], roadmap: 'ROADMAP.md' },
-  // Model and effort are for planning a branch, in every profile.
-  plan: { sections: ['Rules', 'Acceptance criteria', 'Paths'], paths: 'Paths', model: 'opus', effort: 'high' },
+  // Model and effort are for all planning, in every profile. `similar`: a new project also looks up similar products on the internet.
+  plan: { sections: ['Rules', 'Acceptance criteria', 'Paths'], paths: 'Paths', model: 'opus', effort: 'high', similar: false },
   // Asked at the first branch plan.
   language: { documents: '', questions: '' },
   // What `later` does with a question that does not block: '' asks every time, 'recommendation' or 'leave-out'.

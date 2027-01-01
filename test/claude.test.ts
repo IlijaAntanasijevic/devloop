@@ -67,6 +67,23 @@ describe('cliArgs', () => {
     expect(a).not.toContain('--disallowedTools');
   });
 
+  it('the planner of a project may read exactly what the owner gave, never the secrets next to it', () => {
+    const a = args('planner', { sources: [{ path: '/old/my app', parts: ['src/**', 'app/[id].ts'] }, { path: '/notes/[1].md' }] });
+    expect(values(a, '--allowedTools')).toEqual(['Read(//old/my app/src/**)', 'Read(//old/my app/app/\\[id\\].ts)', 'Read(//notes/\\[1\\].md)']);
+    expect(values(a, '--disallowedTools')).toEqual(expect.arrayContaining(['Read(//old/my app/**/.env)', 'Read(//old/my app/**/*.pem)']));
+    expect(after(a, '--tools')).toBe('Read,Grep,Glob');
+    // Only files, so there is no folder with secrets.
+    expect(args('planner', { sources: [{ path: '/n.md' }] })).not.toContain('--disallowedTools');
+  });
+
+  it('the researcher has the web and no files', () => {
+    const a = args('researcher', { model: 'opus', effort: 'high' });
+    expect(after(a, '--agent')).toBe('devloop:researcher');
+    expect(after(a, '--tools')).toBe('WebSearch,WebFetch');
+    expect(values(a, '--allowedTools')).toEqual(['WebSearch', 'WebFetch']);
+    expect(after(a, '--permission-mode')).toBe('dontAsk');
+  });
+
   it('bundled commands get read-only tools and no write or bare Bash', () => {
     const a = args('command');
     expect(a).not.toContain('--agent');
@@ -194,6 +211,17 @@ describe('callClaude', () => {
       expect(reply.run!.tokens.cacheRead).toBe(7027);
       expect(seen[2]).toContain('critic: Bash ls src');
       expect(limits).toHaveLength(1);
+    }));
+
+  it('the researcher runs in an empty folder of its own, so no file tells it about the project', () =>
+    withClaude(`pwd >&2\nls -A >&2\ncat '${STREAM}'`, async (dir) => {
+      let stderr = '';
+      const listen = () => ({ tool: () => {}, limits: () => {}, stderr: (t: string) => (stderr += t) });
+      for (const resume of [false, true]) await callClaude(dir, O, listen)(req('researcher', { schema: {}, model: 'opus', effort: 'high', sessionId: 'research-1', resume }));
+      const [first, second, ...rest] = stderr.trim().split('\n');
+      expect(first).toMatch(/devloop-research-1$/);
+      expect(second).toBe(first);
+      expect(rest).toEqual([]);
     }));
 
   it('gives stderr to a listener that wants it, so it does not write over the screen', () =>

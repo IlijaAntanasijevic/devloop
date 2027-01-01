@@ -8,6 +8,8 @@ import type { Question, Way } from '../debate/types.ts';
 export const QUESTIONS_FILE = 'docs/QUESTIONS.md';
 export const PLANS_DIR = 'docs/plans';
 export const planPath = (branch: string) => `${PLANS_DIR}/${branch}.md`;
+// In place of a branch: the question comes from the documents of the project.
+export const PROJECT = 'project';
 
 // `files` is undefined until a debate has built the branch. `now` is what holds until the answer.
 export type OpenQuestion = {
@@ -22,6 +24,8 @@ export type OpenQuestion = {
   now: string;
   files?: string[];
   answer: string;
+  // The branches that rest on a question of the documents, known once there is a roadmap.
+  needs?: string[];
 };
 
 const HEAD = '# Open questions\n\nWritten by devloop. Answer on its first screen, or after `Answer:` here.\n';
@@ -29,6 +33,7 @@ const NOT_BUILT = 'not built yet';
 const RECOMMENDED = ' (by the recommendation)';
 const PLAN_WAITS = 'nothing, the plan waits';
 const DEBATE_WAITS = 'nothing, the debate waits';
+const PART_WAITS = 'nothing, that part of the documents waits';
 export const LEFT_OUT = 'left out';
 
 // One line of text: it comes from an agent and goes into a file that is read line by line.
@@ -39,10 +44,12 @@ export const bare = (label: string) => labelText(label).replace(/ *\(Recommended
 
 // A plan with such a question is unfinished; a question of a debate only holds that debate.
 export const planWaits = (e: OpenQuestion) => e.blocks && e.now === PLAN_WAITS;
+// The branch itself asked, or it rests on a question of the documents.
+export const concerns = (e: OpenQuestion, branch: string) => e.branch === branch || !!e.needs?.includes(branch);
 export const isTemporary = (e: OpenQuestion) => !e.blocks && e.now !== LEFT_OUT;
 
 export function nowText(q: Question, way: Way | 'strictest' | 'wait', phase: string): string {
-  if (way === 'wait') return phase === 'planning' ? PLAN_WAITS : DEBATE_WAITS;
+  if (way === 'wait') return phase === PROJECT ? PART_WAITS : phase === 'planning' ? PLAN_WAITS : DEBATE_WAITS;
   if (way === 'leave-out') return LEFT_OUT;
   if (way === 'strictest') return `${flat(q.strictest || 'nothing is allowed')} (the strictest variant)`;
   return `${bare(q.options[0]?.label ?? 'the recommendation')}${RECOMMENDED}`;
@@ -56,6 +63,7 @@ export function renderQuestion(e: OpenQuestion): string {
     `## ${e.id} ${flat(e.question)}`,
     '',
     `- Branch: ${e.branch}`,
+    ...(e.needs ? [`- Needed by: ${e.needs.join(', ') || 'none'}`] : []),
     `- Blocks: ${e.blocks ? 'yes' : 'no'}${e.why ? `, ${flat(e.why)}` : ''}`,
     `- Before the merge: ${e.sensitive ? `yes, ${e.sensitive}` : 'no'}`,
     '- Options:',
@@ -94,6 +102,7 @@ function parseOne(part: string): OpenQuestion {
     now: fields['For now'] ?? '',
     files: files === NOT_BUILT ? undefined : files === 'none' ? [] : files.split(', ').filter(Boolean),
     answer: fields.Answer ?? '',
+    ...(fields['Needed by'] !== undefined && { needs: fields['Needed by'] === 'none' ? [] : fields['Needed by'].split(', ').filter(Boolean) }),
   };
 }
 
@@ -128,6 +137,10 @@ function grep(root: string, ...args: string[]): string[] {
 const NOT_CODE = ['--', '.', `:!${QUESTIONS_FILE}`, `:!${PLANS_DIR}`];
 const MARK = '(temporary|left out): ';
 
+// The line in a document where a rule waits for the owner.
+export const openMark = (id: string) => `Open: ${id}, see ${QUESTIONS_FILE}`;
+export const isOpenIn = (text: string, id: string) => new RegExp(`Open: ${id}(?!\\d)`).test(text);
+
 // The comment the implementer leaves where the code rests on an open question.
 export const mark = (id: string, now: string) => `${now === LEFT_OUT ? 'left out' : 'temporary'}: ${id}, see ${QUESTIONS_FILE}`;
 export const markedFiles = (root: string, id: string) => grep(root, '-lE', `${MARK}${id}([^0-9]|$)`, ...NOT_CODE);
@@ -157,7 +170,7 @@ export function closeQuestion(root: string, id: string) {
 
 // After a debate: where the open questions of its branch are in the code. An answered one that left no mark is finished.
 export function settleFiles(root: string, branch: string, done: boolean) {
-  for (const e of openQuestions(root).filter((x) => x.branch === branch && !x.blocks)) {
+  for (const e of openQuestions(root).filter((x) => concerns(x, branch) && !x.blocks)) {
     const files = markedFiles(root, e.id);
     if (done && e.answer && !files.length) closeQuestion(root, e.id);
     else if (files.join() !== e.files?.join()) changeQuestion(root, e.id, { files });

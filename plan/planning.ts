@@ -22,13 +22,12 @@ type Compared = Plan & { fits: boolean };
 export type Late = Plan & { same: boolean; rules: RuleEdit[]; code: string[]; branch: string; content: string };
 
 // The files and the project's own rules; tests pass fakes.
-export type PlanDeps = Deps & {
-  // The text the /devloop:plan skill reads too.
-  instructions: string;
+// `intro` is everything a new planner session needs besides its task.
+export type PlannerDeps = Deps & { intro(state: State): string; open(): OpenQuestion[] };
+export type PlanDeps = PlannerDeps & {
   sections: PlanConfig;
   // The commit the plan is written on.
   commit(): Promise<string>;
-  open(): OpenQuestion[];
   writePlan(branch: string, text: string): void;
   // Why the edits cannot be made, or null.
   checkRules(r: Rules): string | null;
@@ -45,7 +44,7 @@ export type PlanTask = { branch: string; task: string; roadmap: string; shared: 
 export function planState(t: PlanTask, o: { project: string; agent: AgentConfig; budgetStepUsd: number }): State {
   const { agent } = o;
   // Every agent of the planning runs on the planning model.
-  const agents = { implementer: agent, critic: agent, planner: agent, 'reviewer-security': agent, 'reviewer-arch': agent, judge: agent, command: agent };
+  const agents = { implementer: agent, critic: agent, planner: agent, 'docs-critic': agent, researcher: agent, 'reviewer-security': agent, 'reviewer-arch': agent, judge: agent, command: agent };
   return {
     ...newState('', t.branch, { ...o, profile: `${agent.model}, ${agent.effort}`, agents }),
     phase: 'planning',
@@ -59,7 +58,7 @@ export function nextJob(state: State, job: 'compare' | 'late', kept: string[], b
   return Object.assign(state, { phase: 'planning', round: state.round + 1, plan: body, stopReason: undefined, planning: { ...p!, job, done: [], open: [], kept, from: state.answers.length } });
 }
 
-async function once(c: Ctx, name: string, run: () => Promise<void>) {
+export async function once(c: Ctx, name: string, run: () => Promise<void>) {
   const { state, deps } = c;
   const { done } = state.planning!;
   if (done.includes(name)) return;
@@ -70,17 +69,19 @@ async function once(c: Ctx, name: string, run: () => Promise<void>) {
   await deps.save(state);
 }
 
-// Everything a new planner session needs; nothing when the session already has it.
-const intro = (c: Ctx, d: PlanDeps) =>
-  session(c, sessionKey(c.state, 'planner')).started
-    ? ''
-    : P.join(P.instructionsBlock(d.instructions), P.projectBlock(c.state.project), `## Sections of a plan\n\n${d.sections.sections.join(', ')}; the paths are in ${d.sections.paths}, one \`- path\` per line.`, c.state.plan ? P.planBlock(c.state.plan) : '', P.openBlock(d.open()));
+// `instructions` is the text the /devloop:plan skill reads too.
+export const branchIntro = (instructions: string, { sections, paths }: PlanConfig, open: () => OpenQuestion[]) => (s: State) =>
+  P.join(P.instructionsBlock(instructions), P.projectBlock(s.project), `## Sections of a plan\n\n${sections.join(', ')}; the paths are in ${paths}, one \`- path\` per line.`, s.plan ? P.planBlock(s.plan) : '', P.openBlock(open()));
 
 const MAX_CORRECTIONS = 2;
 
 // The planner's answer after the script has checked it; what cannot be used goes back with the reason.
-async function planner<T extends { questions: Question[] }>(c: Ctx, d: PlanDeps, prompt: string, schema: object, check: (out: T) => string | null): Promise<T> {
-  let out = await consult<T>(c, 'planner', P.join(prompt, intro(c, d)), schema);
+export async function planner<T extends { questions: Question[] }>(c: Ctx, d: PlannerDeps, prompt: string, schema: object, check: (out: T) => string | null): Promise<T> {
+  // Not `started`: a question the owner asked back can come before the first task.
+  const s = session(c, sessionKey(c.state, 'planner'));
+  const intro = s.intro ? '' : d.intro(c.state);
+  s.intro = true;
+  let out = await consult<T>(c, 'planner', P.join(prompt, intro), schema);
   for (let i = 0; ; i++) {
     const error = check(out);
     if (!error) return out;
@@ -103,7 +104,7 @@ const planError = (d: PlanDeps) => (out: { plan: string }) => {
 };
 
 // The owner reads it and accepts, or the planner changes it until they do.
-async function accept<T extends { questions: Question[] }>(c: Ctx, d: PlanDeps, title: string, out: T, schema: object, check: (out: T) => string | null, show: (out: T) => string | Promise<string>): Promise<{ out: T; text: string }> {
+export async function accept<T extends { questions: Question[] }>(c: Ctx, d: PlannerDeps, title: string, out: T, schema: object, check: (out: T) => string | null, show: (out: T) => string | Promise<string>): Promise<{ out: T; text: string }> {
   for (;;) {
     const text = await show(out);
     const a = await d.confirm(title, text);
@@ -210,7 +211,7 @@ export async function comparePlan(state: State, changed: string[] | null, d: Pla
 }
 
 // The owner's answer to one open question; ask-backs go to the planner.
-export async function lateAnswer(state: State, e: OpenQuestion, d: PlanDeps, skills: SkillsConfig): Promise<string> {
+export async function lateAnswer(state: State, e: OpenQuestion, d: Deps, skills: SkillsConfig): Promise<string> {
   const c = context(state, [], d, skills);
   await settle(c, 'planner', sessionKey(state, 'planner'), [{ q: { question: e.question, options: e.options }, n: 1, total: 1 }]);
   return state.answers.at(-1)!.answer;

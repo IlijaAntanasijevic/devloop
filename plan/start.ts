@@ -1,0 +1,172 @@
+// What the first screen starts for a project from zero, and for the answer to a question its documents left open.
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { checkBranch } from '../checks/commits.mjs';
+import { CONFIG_FILE, loadConfig } from '../checks/config.mjs';
+import { git, projectOf, projectStatePath, readRoadmap, readState, withDeps, works, writeState } from '../debate/project.ts';
+import type { FullUi, Outcome, Project, RunOptions } from '../debate/project.ts';
+import { Stop } from '../debate/types.ts';
+import type { State } from '../debate/types.ts';
+import { ignoreDebate, mergeConfig } from '../init/init.mjs';
+import { applyDocuments, docsPatch, documentsOf, documentsText, finalTexts, openProblem, pageHtml } from './documents.ts';
+import { resolveDecision } from './file.ts';
+import { lateAnswer } from './planning.ts';
+import { applyAnswer, changeState, planProject, projectIntro, projectState } from './project.ts';
+import type { ProjectChoice, ProjectDeps } from './project.ts';
+import { PROJECT, QUESTIONS_FILE, changeQuestion, closeQuestion, markedFiles, openQuestions, planPath, removeMarks, sameAsNow } from './questions.ts';
+import { addBranch, parseRoadmap } from './roadmap.ts';
+import { writeAll } from './rules.ts';
+import { askLanguages, optionsOf, outcome, planningModel } from './run.ts';
+import { copyInput, hasCode, pathOf, survey } from './sources.ts';
+
+const OPEN: Partial<Record<NodeJS.Platform, [string, ...string[]]>> = { darwin: ['open'], win32: ['cmd', '/c', 'start', ''] };
+
+const openFile = (path: string) =>
+  new Promise<boolean>((done) => {
+    const [command, ...args] = OPEN[process.platform] ?? ['xdg-open'];
+    execFile(command, [...args, path], (e) => done(!e));
+  });
+
+const COMMIT = 'docs(project): describe the product and its roadmap';
+
+// Runs a job on the documents with the project's files behind it.
+async function withProjectDeps<T>(p: Project, state: State, o: RunOptions, ui: FullUi, save: (s: State) => void, work: (d: ProjectDeps) => Promise<T>): Promise<T> {
+  const { root } = p;
+  const generated = p.cfg.debate.diffExclude;
+  const code = await hasCode(root, generated);
+  const open = () => openQuestions(root);
+  const documents = () => documentsOf(p);
+  const instructions = readFileSync(join(o.pluginRoot, 'skills/start/references/documents.md'), 'utf8');
+  const w = state.planning!.documents!;
+  return withDeps(p, state, o, ui, save, (deps) =>
+    work({
+      ...deps,
+      write: ui.write,
+      pick: ui.pick,
+      code,
+      open,
+      documents,
+      intro: projectIntro(instructions, { code, documents, open }),
+      locate(typed) {
+        const path = pathOf(typed, root);
+        const s = statSync(path, { throwIfNoEntry: false });
+        return { path, kind: s?.isDirectory() ? 'folder' : s?.isFile() ? 'file' : 'missing' };
+      },
+      survey: (folder) => survey(folder, generated),
+      copyInput: (path) => copyInput(root, path),
+      check(step, out, closing) {
+        try {
+          return openProblem(p, step, out, applyDocuments(p, step, out, w), open(), closing);
+        } catch (e) {
+          return (e as Error).message;
+        }
+      },
+      show: (step, out) => documentsText(root, applyDocuments(p, step, out, w)),
+      apply(step, out) {
+        const files = finalTexts(applyDocuments(p, step, out, w));
+        writeAll(root, files);
+        for (const { id, branches } of out.needs) changeQuestion(root, id, { needs: branches });
+        const docs = docsPatch(p, files);
+        if (Object.keys(docs).length) {
+          mergeConfig(root, { docs });
+          p.cfg = loadConfig(root);
+          // The agents get the new files from the next session on.
+          state.project = projectOf(p, o.pluginRoot);
+        }
+        return [...files.keys()];
+      },
+      async openPage(page) {
+        // Next to the debates and out of git; the accepted page goes into docs/.
+        const path = join(root, p.cfg.debate.dir, 'design.html');
+        mkdirSync(join(root, p.cfg.debate.dir), { recursive: true });
+        writeFileSync(path, pageHtml(page, w.design === 'clickable'));
+        if ((await ui.ask(`The page is ready: ${path}`, { y: 'open it in the browser', n: 'no, I open it myself' })) === 'y' && !(await openFile(path))) ui.log(`The browser did not open. The page is ${path}`);
+      },
+      async commit(paths) {
+        if (await works(root, 'rev-parse', '--verify', '--quiet', 'HEAD')) return;
+        const files = [...paths, CONFIG_FILE, '.gitignore', QUESTIONS_FILE].filter((f) => existsSync(join(root, f)));
+        const a = await ui.ask(`This repo has no commit yet, and a branch plan needs one. Commit the ${files.length} files devloop wrote? Nothing else is added and nothing is pushed.\n\n${files.map((f) => `- ${f}`).join('\n')}`, { y: 'yes, commit them', n: 'no, I do it myself' });
+        if (a !== 'y') return;
+        try {
+          await git(root, 'add', '--', ...files);
+          await git(root, 'commit', '--quiet', '-m', COMMIT, '--', ...files);
+        } catch (e) {
+          throw new Stop(`git did not make the commit: ${((e as { stderr?: string }).stderr || (e as Error).message).trim()}`);
+        }
+      },
+    }),
+  );
+}
+
+const SAVED = 'Everything so far is saved. To go on, choose "Continue the project" on the first screen.';
+
+// The repo comes before anything is saved, so that the idea stays out of git from the first word.
+async function prepare(p: Project, ui: FullUi): Promise<boolean> {
+  if (!p.git) {
+    if ((await ui.ask(`${p.root} is not a git repo yet. Make one here?`, { y: `yes, with the main branch ${p.cfg.mainBranch}`, n: 'no' })) !== 'y') return false;
+    await git(p.root, 'init', '--quiet', '-b', p.cfg.mainBranch);
+    p.git = true;
+  }
+  ignoreDebate(p.root, p.cfg.debate.dir);
+  await askLanguages(p, ui);
+  return true;
+}
+
+// Without a choice the saved project goes on.
+export const startProject = (p: Project, choice: ProjectChoice | null, o: RunOptions, ui: FullUi): Promise<Outcome> =>
+  outcome(async () => {
+    if (!(await prepare(p, ui))) return { code: 0, text: 'A project needs a git repo. Nothing changed.' };
+    const path = projectStatePath(p);
+    const saved = choice ? undefined : await readState(path);
+    const state = saved ?? projectState(choice ?? { small: 'mark', similar: p.cfg.plan.similar }, optionsOf(p, o, choice ? { model: choice.model, effort: choice.effort } : planningModel(p)));
+    await withProjectDeps(p, state, o, ui, (s) => writeState(path, s), (d) => planProject(state, p.root, p.cfg, d));
+    const committed = await works(p.root, 'rev-parse', '--verify', '--quiet', 'HEAD');
+    const phases = parseRoadmap(readRoadmap(p.root, p.cfg), (b) => new RegExp(p.cfg.git.branch).test(b));
+    const open = openQuestions(p.root).filter((e) => e.branch === PROJECT);
+    return {
+      code: 0,
+      text: [
+        `The documents are ready. The roadmap has ${phases.flatMap((x) => x.branches).length} branches in ${phases.length} phases, the first one is ${phases[0]?.branches[0] ?? 'missing'}.`,
+        ...documentsOf(p).map((f) => `  ${f}`),
+        ...(open.length ? ['', `Open: ${open.map((e) => `${e.id} ${e.question}${e.needs?.length ? ` (needed by ${e.needs.join(', ')})` : ''}`).join('; ')}`] : []),
+        '',
+        ...(committed ? [] : [`Commit them before the first branch plan:\n  git add -A && git commit -m '${COMMIT}'`]),
+        ...(p.cfg.verify ? [] : [`${CONFIG_FILE} has no verify command yet; run /devloop:init in a Claude session of this project before the first debate.`]),
+        'Next: "New plan" on the first screen.',
+      ].join('\n'),
+    };
+  }, SAVED);
+
+export const answerInDocuments = (p: Project, id: string, o: RunOptions, ui: FullUi): Promise<Outcome> =>
+  outcome(async () => {
+    const { root, cfg } = p;
+    const e = openQuestions(root).find((x) => x.id === id);
+    if (!e) return { code: 1, text: `${id} is not in ${QUESTIONS_FILE} any more.` };
+    if (p.documents === 'started') return { code: 1, text: 'The documents of this project are not finished yet. Continue the project first; the question can then be answered here.' };
+    const built = markedFiles(root, id);
+    const elsewhere = built.length ? [] : (e.needs ?? []).filter((b) => b !== p.branch && existsSync(join(root, cfg.debate.dir, b, 'state.json')));
+    if (elsewhere.length && (await ui.ask(`${elsewhere.join(', ')} was built while ${id} was open, and no file here has its comment. If that branch is not merged, its code would not follow the answer.`, { n: 'stop, I merge it or switch to it first', y: 'go on, its code does not rest on this' })) !== 'y') return { code: 0, text: 'Nothing changed.' };
+
+    const state = changeState(optionsOf(p, o, planningModel(p)));
+    // Not saved: an answer to an open question is not continued, it is given again.
+    return withProjectDeps(p, state, o, ui, () => {}, async (d): Promise<Outcome> => {
+      let { answer } = e;
+      if (!answer) answer = await lateAnswer(state, e, d, cfg.skills);
+      else if ((await d.ask(`${id} ${e.question}\nFor now: ${e.now}\nYour answer in the file: ${answer}`, { y: 'apply it', n: 'not now' })) !== 'y') return { code: 0, text: 'Nothing changed.' };
+      const out = await applyAnswer(state, e, answer, built, d, (name) => checkBranch(name, cfg.git) ?? (name.includes('/') ? null : 'a branch name needs a slash'), cfg.skills);
+      for (const b of e.needs ?? []) {
+        const path = join(root, planPath(b));
+        if (existsSync(path)) writeFileSync(path, resolveDecision(readFileSync(path, 'utf8'), id, e.question, answer));
+      }
+      const left = built.length && sameAsNow(e, answer) ? removeMarks(root, id) : [];
+      if (built.length && !sameAsNow(e, answer)) {
+        writeFileSync(join(root, cfg.docs.roadmap), addBranch(readRoadmap(root, cfg), e.needs?.at(-1) ?? '', out.branch, out.content));
+        // It closes like the answer to any built branch: when the debate of the new one has removed the comments.
+        changeQuestion(root, id, { answer, branch: out.branch, needs: undefined, blocks: false });
+        return { code: 0, text: `The documents follow your answer, and ${out.branch} is now in ${cfg.docs.roadmap}. Choose "New plan" for it; ${id} closes when its debate is done.` };
+      }
+      closeQuestion(root, id);
+      return { code: 0, text: `${id} is closed and the documents follow your answer.${left.length ? `\nRemove its comment by hand, because it shares a line with code: ${left.join(', ')}` : ''}` };
+    });
+  }, 'Nothing changed.');

@@ -24,11 +24,11 @@ const agents = readdirSync(dir)
 const tools = (fm: Record<string, string>) => (fm.tools ?? '').split(',').map((t) => t.trim()).filter(Boolean);
 
 describe('agent definitions', () => {
-  it('has the five agents of the loop plus planner and pentest', () => {
+  it('has the five agents of the loop, the three of planning and pentest', () => {
     const names = agents.map((a) => a.fm.name).sort();
-    const expected = [...Object.keys(DEFAULTS.debate.profiles.max).filter((k) => k !== 'command'), 'planner', 'pentest'].sort();
+    const expected = [...Object.keys(DEFAULTS.debate.profiles.max).filter((k) => k !== 'command'), 'planner', 'docs-critic', 'researcher', 'pentest'].sort();
     expect(names).toEqual(expected);
-    expect(names).toHaveLength(7);
+    expect(names).toHaveLength(9);
   });
 
   it.each(agents.map((a) => [a.file, a.fm] as const))('%s: name matches file and model is opus', (file, fm) => {
@@ -36,11 +36,17 @@ describe('agent definitions', () => {
     expect(fm.model).toBe('opus');
   });
 
-  const READ_ONLY = ['critic', 'reviewer-security', 'reviewer-arch', 'judge', 'planner'];
+  const READ_ONLY = ['critic', 'reviewer-security', 'reviewer-arch', 'judge', 'planner', 'docs-critic', 'researcher'];
   it.each(READ_ONLY)('%s: read-only tools with StructuredOutput', (name) => {
     const t = tools(agents.find((x) => x.fm.name === name)!.fm);
     expect(t).toContain('StructuredOutput');
     for (const bad of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash', 'Agent', 'AskUserQuestion']) expect(t).not.toContain(bad);
+  });
+
+  it('only the researcher is on the internet, and it cannot read files', () => {
+    const web = agents.filter((a) => tools(a.fm).some((t) => t.startsWith('Web'))).map((a) => a.fm.name);
+    expect(web).toEqual(['researcher']);
+    expect(tools(agents.find((a) => a.fm.name === 'researcher')!.fm)).not.toContain('Read');
   });
 
   it.each(agents.map((a) => [a.file, a.text] as const))('%s: never chooses on its own, asks the owner', (_file, text) => {

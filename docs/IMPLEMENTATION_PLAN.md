@@ -1,6 +1,6 @@
 # devloop: implementation plan
 
-Status on 2026-12-31: phases 0 and 1 are done. Phase 2 is built and tried on one real branch. Phase 3 is built and tried in a throwaway project; the two real branches from its "Done when" are still to come. Nothing from phase 4 on is built yet.
+Status on 2027-01-01: phases 0 and 1 are done. Phase 2 is built and tried on one real branch. Phase 3 is built and tried in a throwaway project; the two real branches from its "Done when" are still to come. Phase 4 is split in two: 4a, the documents, is built and tried in a throwaway project, without a late answer; 4b is not started. Nothing from phase 5 on is built yet.
 
 **The idea.** devloop is a standalone terminal tool, plus a Claude Code plugin, that takes a project from an idea to reviewed code:
 
@@ -176,7 +176,9 @@ Measured on 22 sessions with the Coordino branch plan skill and on 15 debates, r
 
 | Question | Phase | My proposal |
 |---|---|---|
-| How much of a large old project is read? | 4 | devloop shows the folders and an estimate, you choose |
+| What does a changed idea do with a branch that is built but not merged? | 4b | The same as a late answer: a short debate in that branch. A merged one gets a new branch in the roadmap. |
+| When does devloop offer the update of the project skills? | 4b | After the debate of every branch until the first roadmap phase is done, and never without a yes |
+| Does a new idea in an unfinished project start over? | 4b | No. "Continue the project" is the only way on, and "Change the idea" comes when the documents are done. |
 | Which steps does the MVP debate skip? | 6 | Architecture reviewer and judge. Two rounds instead of three. |
 | Which project is the first real trial? | 7 | A small new one, not Coordino |
 | License and npm name | 8 | The npm name `devloop` is taken, so a scoped name such as `@owner/devloop` |
@@ -203,6 +205,26 @@ Measured on 22 sessions with the Coordino branch plan skill and on 15 debates, r
 | Blocking question in a debate | `l` first moves it to the end. When only such questions are left, `l` saves and pauses, and a resume comes back to them. |
 | The trial | A small one in an empty throwaway project. The two real branches are yours. |
 
+### 3.6 Your answers on a project from zero, 2026-12-31
+
+| Topic | Decision |
+|---|---|
+| Size of the phase | Two parts. 4a: steps 1 to 7 and `docs-critic`. 4b: setup, project skills, start files, the first branch and "Change the idea". |
+| Large old project | The person who uses devloop chooses. The screen shows the folders with the number of files and an estimate in tokens, without generated files and packages. The estimate costs no tokens. |
+| Small choices | Picked on the screen before the start: a proposal marked in the text, or a question of its own |
+| The mark of a proposal | Only while you read. The file in git is clean. |
+| Repo and first commit | The script does it, not an agent, and only after a yes: `git init` at the start and one commit with the documents at the end, on the main branch. Never a push. |
+| Long text | A field with more lines: Enter is a new line, Ctrl+D sends |
+| Input files | For each file devloop asks whether to copy it into `docs/input/` |
+| Internet in the architecture step | A separate agent looks up the names you confirmed. The agent that knows the idea has no internet. |
+| Similar products | Built in 4a, off by default, with the same confirmed list and the same separate agent |
+| Skipping a step | devloop asks before an optional step: now the design, in 4b the others. Business, architecture, protections and the roadmap are never skipped. |
+| Design page | Both: static without scripts, and a clickable prototype. You choose before the step. |
+| Correcting an earlier document | Together with the current step. The planner returns the exact edits, and you see and accept both at once. |
+| Confirming the rules | `BUSINESS.md` first, then all rules together |
+| `docs-critic` | Reads again if something changed, twice at most |
+| First branch | Always the foundation: skeleton, build, lint, one test and a passing `verify`. Only when the folder has no code. |
+
 ## 4. How it fits together
 
 ```
@@ -214,7 +236,7 @@ devloop (command)                      Claude Code plugin (same repo)
   claude      starts the user's own      agents/  implementer, critic,
               `claude` program                    reviewer-security, reviewer-arch,
   memory      reads and writes notes              judge, pentest, planner,
-  awake       keeps the machine on                docs-critic
+  awake       keeps the machine on                docs-critic, researcher
   review      picks human review points  hooks/   git guard, pentest guard
 ```
 
@@ -373,7 +395,7 @@ week     ####------  39%
 
 Not tried live yet: a blocking question without an answer, a late answer on a merged branch, and the comparison of an older plan. They have tests with scripted agents.
 
-### Phase 4: a project from zero
+### Phase 4: a project from zero (4a built, 4b left)
 
 **Goal:** start with an idea in your head, end with a first branch that is ready for the debate.
 
@@ -399,12 +421,52 @@ Not tried live yet: a blocking question without an answer, a late answer on a me
 - A step can be skipped, for example design in a project without screens.
 - An existing file is never replaced without showing you the difference.
 - For an existing project, devloop reads the code first and asks only about what the code does not answer. From an old project it takes the logic and the known bugs, and only reads.
-- Internet searches in step 4 use only technology names. Searching for similar products is a setting, off by default, because then a part of your idea leaves the computer.
+- Internet searches in step 4 use only technology names, confirmed by you and looked up by an agent that knows nothing else. Searching for similar products is a setting, off by default, because then a part of your idea leaves the computer.
 - The skills in step 9 are written without the paid tests. devloop offers the tests with the number of calls. After the first branches it compares the skills with the real code and proposes an update.
 
 **Change the idea** on the first screen: you describe the change, for example a new role. devloop lists the rules, decisions, roadmap branches and plans it affects, and updates them after you confirm. A change to finished work becomes a new branch in the roadmap.
 
 **Done when:** an invented project goes from a few paragraphs to a finished first debate without leaving devloop. Then one change of the idea updates every file it affects, and nothing it does not.
+
+**4a, built:** steps 1 to 7, `docs-critic`, the late answer to a question of the documents, and `/devloop:start` for a normal Claude session.
+
+- Every step is a new session with the idea, your answers and the accepted documents, so the context does not grow. A stop in the middle keeps the document you were reading, and it is not paid for twice.
+- The planner returns documents as data, and the script writes only the files of that step. An answer it cannot use goes back with the reason.
+- A blocking question without an answer leaves `Open: Q-3` in the document, and the roadmap must name the branches that wait for it.
+- An old project is read through permissions for exactly the chosen folders. Usual secret files stay closed.
+
+**4b, left:** steps 8 to 11 and "Change the idea". Until then a new project gets its config from `/devloop:init` and its first plan from "New plan".
+
+**The trial of 4a**, on 2027-01-01, in an empty folder with an invented tool library and an invented old script, planned with Opus. It went through steps 1 to 7 and the first reading of `docs-critic` with its corrections, and stopped there at the cost limit.
+
+| Step | Questions | Cost |
+|---|---|---|
+| Check, with one correction | 0 | $0.28 |
+| Business | 23 | $0.88 |
+| Rules | 5 | $0.77 |
+| Internet: 4 of 8 proposed names | | $0.57 |
+| Architecture | 5 | $0.98 |
+| Design, a clickable prototype with 29 screens | 7 | $1.69 |
+| Protections | 7 | $1.98 |
+| Roadmap, 41 branches in 6 phases | 0 | $1.19 |
+| `docs-critic`, the first reading | 7 | $1.32 |
+| Its corrections in the documents | | $1.46 |
+| Together, 35 minutes of agent time | 54 | $11.12 |
+
+- It found the contradiction put into the idea on purpose, and a real one: the email service keeps data for 37 days, while the accepted rule said 30. The rule was corrected together with the architecture.
+- The agent read only the chosen parts of the old project. Another folder, `.env` and a search of the whole project were refused, and a search in a chosen folder did not show `.env`.
+- The list for the internet held only names of technologies, and only the chosen four were looked up.
+- The prototype works on a phone width, and the browser blocked a request and a picture from outside.
+- A blocking question without an answer came back at the end of its round, then stayed as `Open: Q-2` in the document while the others went on.
+- After a stop the waiting questions came back without a call.
+- `docs-critic` found seven real gaps. For example, a volunteer could get around the ban on deciding about their own deposit by undoing the return of their own tool. The answers were carried through all documents, the prototype and the roadmap, with a new decision record.
+- The roadmap starts with a branch that is only the skeleton, and the two open questions name the branches that wait for them.
+- The first commit, tried without agents on a copy where the second reading was switched off by hand, held only the files devloop wrote. A file of the owner stayed out.
+- The cost is checked before a call and not during it, so the last call went $0.30 over the limit agreed for the trial.
+
+The trial showed six gaps, all fixed: the agent could not list a chosen folder and was not told how; a stop at the list for the internet paid for it again; the file name of a decision record was cut in the middle of a word; the list of folders said "1 files"; the roadmap step was not told the path of its file, so its first answer was sent back, for $0.29; and the progress line said "100%" and "at least -1 left" before the end. The fixes of the folder list, the roadmap path and the progress line were not run again with live agents.
+
+Not tried live yet: the second reading of `docs-critic`, an answer to an open question of the documents, and similar products.
 
 ### Phase 5: memory
 

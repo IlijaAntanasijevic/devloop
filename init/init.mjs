@@ -55,7 +55,7 @@ export function copy(plugin, project, { ci = false, replace = [] } = {}) {
 }
 
 // The debate state and report stay local; the report is pasted into the PR.
-function ignoreDebate(project, dir) {
+export function ignoreDebate(project, dir) {
   const bare = (s) => s.trim().replace(/^\/|\/$/g, '');
   const file = join(project, '.gitignore');
   const text = existsSync(file) ? readFileSync(file, 'utf8') : '';

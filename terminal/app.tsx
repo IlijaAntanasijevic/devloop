@@ -11,26 +11,29 @@ import { clock, dateTime } from '../debate/limits.ts';
 import { progress, roundIn, totalCost } from '../debate/loop.ts';
 import { readCli, run } from '../debate/main.ts';
 import { openProject, unknownProfile } from '../debate/project.ts';
-import type { Outcome, Project, Ui } from '../debate/project.ts';
+import type { FullUi, Outcome, Project, Ui } from '../debate/project.ts';
 import { parsePlan } from '../debate/plan.ts';
 import { mergeConfig } from '../init/init.mjs';
 import { answerQuestion, continuePlan, newPlan } from '../plan/run.ts';
 import type { PlanJob } from '../plan/run.ts';
+import type { ProjectChoice } from '../plan/project.ts';
+import { PROJECT } from '../plan/questions.ts';
+import { answerInDocuments, startProject } from '../plan/start.ts';
 import { time } from '../debate/stats.ts';
 import { left } from '../debate/terminal.ts';
 import type { Way, Window } from '../debate/types.ts';
 import { HELP, configText, markdownLines, memoryText, reportText } from './pages.ts';
 import type { TextLine } from './pages.ts';
-import { change, changePlan, firstChoice, firstPlan, hints, lines, planHints, planJob, planLines, remember, resumable, savedText, toState, waitsFor } from './setup.ts';
+import { change, changePlan, changeProject, firstChoice, firstPlan, firstProject, hints, lines, planHeld, planHints, planJob, planLines, projectHints, projectLines, remember, resumable, savedText, toState, waitsFor } from './setup.ts';
 import type { Choice, Context, Line, Plan } from './setup.ts';
-import { C, Dim, Lines, Menu, Question, Screen, Scroll } from './ui.tsx';
+import { C, Dim, Lines, LongText, Menu, PickList, Question, Screen, Scroll } from './ui.tsx';
 import { phases, runView } from './view.ts';
 import type { Entry, Task, View } from './view.ts';
 
 type Page = 'report' | 'memory' | 'config' | 'help';
-type Where = 'home' | 'setup' | 'plan' | 'questions' | 'run' | Page;
+type Where = 'home' | 'setup' | 'plan' | 'project' | 'questions' | 'run' | Page;
 // What the first screen can open: a screen, the settings for a debate, or an unfinished plan by its branch.
-type Pick = Where | 'resume' | 'new' | 'quit' | `continue ${string}`;
+type Pick = Where | 'resume' | 'new' | 'go on' | 'quit' | `continue ${string}`;
 
 const Problem = ({ text }: { text: string }) => <Box flexShrink={0} marginBottom={1} paddingX={1} backgroundColor={C.turn}><Text color={C.onTurn}>! {text}</Text></Box>;
 
@@ -51,12 +54,12 @@ function Home({ project, go }: { project: Project; go(to: Pick): void }) {
         onPick={go}
         items={[
           ...start,
+          ...(project.documents === 'started' ? [{ id: 'go on' as const, label: 'Continue the project' }] : project.documents === 'none' ? [{ id: 'project' as const, label: 'New project', detail: 'from an idea to a roadmap' }] : []),
           ...project.unfinished.map((x) => ({ id: `continue ${x.branch}` as const, label: `Continue the plan ${x.branch}`, detail: x.detail })),
-          { id: 'plan', label: 'New plan' },
+          ...(project.git ? [{ id: 'plan' as const, label: 'New plan' }] : []),
           ...(project.open.length ? [{ id: 'questions' as const, label: `Open questions (${project.open.length})`, detail: answered ? `${answered} answered in the file` : undefined }] : []),
           ...(existsSync(join(project.dir, 'report.md')) ? [{ id: 'report' as const, label: 'Last report' }] : []),
-          { id: 'memory', label: 'Memory' },
-          { id: 'config', label: 'Config' },
+          ...(project.git ? [{ id: 'memory' as const, label: 'Memory' }, { id: 'config' as const, label: 'Config' }] : []),
           { id: 'help', label: 'Help' },
           { id: 'quit', label: 'Quit' },
         ]}
@@ -73,7 +76,7 @@ function Questions({ project, onPick, onBack }: { project: Project; onPick(id: s
     <Screen title="open questions" keys="↑↓ move  enter answer  esc back">
       <Menu
         onPick={onPick}
-        items={project.open.map((e) => ({ id: e.id, label: `${e.id} ${e.question}`, detail: e.answer ? 'answered in the file' : `${e.branch}, ${e.blocks ? 'blocks' : e.sensitive ? `needed before the merge (${e.sensitive})` : `for now: ${e.now}`}` }))}
+        items={project.open.map((e) => ({ id: e.id, label: `${e.id} ${e.question}`, detail: e.answer ? 'answered in the file' : `${e.branch === PROJECT ? 'the documents' : e.branch}, ${e.blocks ? 'blocks' : e.sensitive ? `needed before the merge (${e.sensitive})` : `for now: ${e.now}`}` }))}
       />
     </Screen>
   );
@@ -211,7 +214,7 @@ function Run({ view, branch, onHelp }: { view: View; branch: string; onHelp(): v
   const { state } = view;
   const limits = view.limits();
   const steps = state && progress(state);
-  const keys = prompt
+  const keys = prompt?.long ? 'enter new line  ctrl+d send  esc back from an empty field' : prompt?.list ? '↑↓ move  space on/off  a all  enter go on  esc stop' : prompt
     ? '↑↓ or its key picks  enter sends  pgup/pgdn scroll'
     : `${view.pausing ? 'pausing after this step  [p] go on' : '[p] pause'}  ${view.away ? 'you are away  [w] back' : '[w] away'}  [v] ${verbose ? 'less' : 'verbose'}  [?] help`;
   return (
@@ -221,11 +224,11 @@ function Run({ view, branch, onHelp }: { view: View; branch: string; onHelp(): v
           <Box flexWrap="wrap" columnGap={3}>
             {phases(state).filter((p) => !short || p.mark === 'now').map((p) => <Box key={p.label} flexShrink={0}><Text bold={p.mark === 'now'} color={p.mark === 'now' ? C.text : C.dim}>{SIGN[p.mark]} {p.label}</Text></Box>)}
           </Box>
-          {state.planning?.job !== 'compare' && state.planning?.job !== 'late' && <Dim>  {state.planning ? '' : `round ${roundIn(state)}${state.phase === 'tools' ? '' : ` of ${state.maxRounds}`}, `}step {steps!.done + 1}, at least {Math.max(0, steps!.remaining - 1)} left</Dim>}
+          {!['compare', 'late', 'change'].includes(state.planning?.job ?? '') && <Dim>  {state.planning ? '' : `round ${roundIn(state)}${state.phase === 'tools' ? '' : ` of ${state.maxRounds}`}, `}step {steps!.done + 1}, at least {Math.max(0, steps!.remaining - 1)} left</Dim>}
         </Box>
       )}
       <Box flexDirection="column" flexGrow={1} flexBasis={0} overflow="hidden">
-        {prompt ? <Question key={prompt.id} prompt={prompt} /> : verbose ? <Everything view={view} /> : <Activity view={view} />}
+        {prompt ? (prompt.long ? <LongText key={prompt.id} prompt={prompt} /> : prompt.list ? <PickList key={prompt.id} prompt={prompt} /> : <Question key={prompt.id} prompt={prompt} />) : verbose ? <Everything view={view} /> : <Activity view={view} />}
       </Box>
       {!short && (
         <Box flexDirection="column" flexShrink={0} gap={1}>
@@ -256,18 +259,21 @@ export type AppProps = {
   start(context: Context, choice: Choice, ui: Ui): Promise<Outcome>;
   // A new plan, or an unfinished one by its branch.
   startPlan(context: Context, job: PlanJob | string, ui: Ui): Promise<Outcome>;
-  startAnswer(context: Context, id: string, ui: Ui): Promise<Outcome>;
+  startAnswer(context: Context, id: string, ui: FullUi): Promise<Outcome>;
+  // A new project, or without a choice the one that was interrupted.
+  startProject(context: Context, choice: ProjectChoice | null, ui: FullUi): Promise<Outcome>;
   // What `answer later` does from now on; empty asks every time.
   setLater(context: Context, way: Way | ''): void;
 };
 
-export function App({ first, plan, load, start, startPlan, startAnswer, setLater }: AppProps) {
+export function App({ first, plan, load, start, startPlan, startAnswer, startProject, setLater }: AppProps) {
   const { exit } = useApp();
   const { columns, rows } = useWindowSize();
   const [context, setContext] = useState(first);
   const [where, setWhere] = useState<Where>(plan && !first.project.problem ? 'setup' : 'home');
   const [choice, setChoice] = useState(() => firstChoice(first, undefined, plan));
   const [planChoice, setPlanChoice] = useState(() => firstPlan(first));
+  const [projectChoice, setProjectChoice] = useState(() => firstProject(first));
   const [view, setView] = useState<View>();
   const [outcome, setOutcome] = useState<Outcome>();
   const [help, setHelp] = useState(false);
@@ -281,7 +287,7 @@ export function App({ first, plan, load, start, startPlan, startAnswer, setLater
     if (input === '?' && where !== 'run') setHelp(true);
   });
 
-  async function begin(job: (ui: Ui) => Promise<Outcome>, away?: Way) {
+  async function begin(job: (ui: FullUi) => Promise<Outcome>, away?: Way) {
     const { view: v, ui } = runView(away);
     setView(v);
     setWhere('run');
@@ -300,6 +306,7 @@ export function App({ first, plan, load, start, startPlan, startAnswer, setLater
   function go(to: Pick) {
     if (to === 'quit') return exit();
     if (to.startsWith('continue ')) return void begin((ui) => startPlan(context, to.slice('continue '.length), ui));
+    if (to === 'go on') return void begin((ui) => startProject(context, null, ui));
     if (to === 'plan') setPlanChoice(firstPlan(context));
     if (to === 'resume' || to === 'new') {
       setChoice(firstChoice(context, to === 'resume'));
@@ -338,13 +345,21 @@ export function App({ first, plan, load, start, startPlan, startAnswer, setLater
         : where === 'plan' ? (
           <Settings
             title="new plan" keys="↑↓ move  ←→ change  tab model/effort  enter start  esc back"
-            all={planLines(context, planChoice)} hints={planHints(context, planChoice)} ready
+            all={planLines(context, planChoice)} hints={planHints(context, planChoice)} ready={!planHeld(context, planChoice).length}
             onChange={(field, by) => setPlanChoice(changePlan(context, planChoice, field, by))}
             onStart={() => void begin((ui) => startPlan(context, planJob(context, planChoice), ui))} onBack={() => setWhere('home')}
           />
         )
+        : where === 'project' ? (
+          <Settings
+            title="new project" keys="↑↓ move  ←→ change  tab model/effort  enter start  esc back"
+            all={projectLines(projectChoice)} hints={projectHints(projectChoice)} ready
+            onChange={(field, by) => setProjectChoice(changeProject(context, projectChoice, field, by))}
+            onStart={() => void begin((ui) => startProject(context, projectChoice, ui))} onBack={() => setWhere('home')}
+          />
+        )
         : where === 'questions' ? <Questions project={project} onPick={(id) => void begin((ui) => startAnswer(context, id, ui))} onBack={() => setWhere('home')} />
-        : where === 'run' ? <Run view={view!} branch={view!.state?.branch || project.branch} onHelp={() => setHelp(true)} />
+        : where === 'run' ? <Run view={view!} branch={view!.state?.planning?.documents ? 'project' : view!.state?.branch || project.branch || 'project'} onHelp={() => setHelp(true)} />
         : <TextPage key={where} title={TITLES[where]} text={page(where)} onBack={() => (setOutcome(undefined), setWhere('home'))} onLater={where === 'config' ? () => void nextLater() : undefined} />}
     </Box>
   );
@@ -378,7 +393,7 @@ export async function app(argv: string[] | null, pluginRoot: string): Promise<nu
   let given: Plan | undefined;
   const load = async (): Promise<Context> => {
     const project = await openProject();
-    const plans = await findPlans(project);
+    const plans = project.git ? await findPlans(project) : [];
     return { project, flags, plans: given ? [given, ...plans.filter((p) => p.path !== given!.path)] : plans };
   };
 
@@ -421,7 +436,8 @@ export async function app(argv: string[] | null, pluginRoot: string): Promise<nu
         return run(c.project, toState(c, choice, pluginRoot), options(choice.keepAwake), ui);
       }),
     startPlan: (c, what, ui) => job(() => (typeof what === 'string' ? continuePlan(c.project, what, planning(c), ui) : newPlan(c.project, what, planning(c), ui))),
-    startAnswer: (c, id, ui) => job(() => answerQuestion(c.project, id, planning(c), ui)),
+    startAnswer: (c, id, ui) => job(() => (c.project.open.find((e) => e.id === id)?.branch === PROJECT ? answerInDocuments : answerQuestion)(c.project, id, planning(c), ui)),
+    startProject: (c, choice, ui) => job(() => startProject(c.project, choice, planning(c), ui)),
     setLater: (c, later) => void mergeConfig(c.project.root, { questions: { later } }),
   };
 

@@ -25,13 +25,13 @@ const KEY = { up: '\x1b[A', down: '\x1b[B', right: '\x1b[C', left: '\x1b[D', ent
 
 function context(o: Partial<Project> = {}, flags = {}): Context {
   const root = mkdtempSync(join(tmpdir(), 'app-'));
-  const project: Project = { root, cfg: { ...DEFAULTS, verify: 'true' }, branch: 'feat/invoices', dir: join(root, '.debate/feat/invoices'), problem: null, open: [], unfinished: [], roadmap: [], ...o };
+  const project: Project = { root, cfg: { ...DEFAULTS, verify: 'true' }, branch: 'feat/invoices', dir: join(root, '.debate/feat/invoices'), problem: null, open: [], unfinished: [], roadmap: [], git: true, documents: 'done', ...o };
   return { project, flags, plans: [{ path: 'docs/plans/feat/invoices.md', text: PLAN }, { path: 'docs/plans/old.md', text: PLAN }] };
 }
 
 const never = () => new Promise<never>(() => {});
 type Start = (context: Context, choice: Choice, ui: Ui) => Promise<Outcome>;
-type Jobs = Partial<Pick<AppProps, 'startPlan' | 'startAnswer' | 'setLater'>>;
+type Jobs = Partial<Pick<AppProps, 'startPlan' | 'startAnswer' | 'startProject' | 'setLater'>>;
 function open(o: { context?: Context; plan?: string; start?: Start; columns?: number; rows?: number } & Jobs = {}) {
   const first = o.context ?? context();
   const starts: Choice[] = [];
@@ -39,7 +39,7 @@ function open(o: { context?: Context; plan?: string; start?: Start; columns?: nu
     <App first={first} plan={o.plan} load={async () => first} start={(c, choice, ui) => {
       starts.push(choice);
       return o.start?.(c, choice, ui) ?? new Promise(() => {});
-    }} startPlan={o.startPlan ?? never} startAnswer={o.startAnswer ?? never} setLater={o.setLater ?? never} />,
+    }} startPlan={o.startPlan ?? never} startAnswer={o.startAnswer ?? never} startProject={o.startProject ?? never} setLater={o.setLater ?? never} />,
   );
   const size = (columns: number, rows: number) => {
     Object.defineProperty(app.stdout, 'columns', { value: columns, configurable: true });
@@ -176,6 +176,97 @@ describe('planning', () => {
   });
 });
 
+describe('a project from zero', () => {
+  const begin = [KEY.down, KEY.enter];
+  const fresh = (o: Partial<Project> = {}) => context({ documents: 'none', ...o });
+  const CTRL_D = '\x04';
+
+  it('in a folder without git it is the only thing to start', async () => {
+    const a = open({ context: fresh({ git: false, branch: '', problem: 'This folder is not a git repo yet.' }) });
+    await a.press();
+    expect(a.screen()).toContain('! This folder is not a git repo yet.');
+    expect(a.screen()).toContain('› New project  from an idea to a roadmap');
+    for (const x of ['New plan', 'New debate', 'Config']) expect(a.screen()).not.toContain(x);
+  });
+
+  it('the choice before the start goes to the job, and an interrupted one goes on without it', async () => {
+    const jobs: unknown[] = [];
+    const startProject: AppProps['startProject'] = async (_c, x) => (jobs.push(x), { code: 0, text: 'The documents are ready.' });
+    const a = open({ context: fresh(), startProject });
+    await a.press(...begin);
+    expect(a.screen()).toMatch(/small choices +‹proposals I read in the text›/);
+    await a.press(KEY.right, KEY.down, KEY.right);
+    expect(a.screen()).toContain('more than 100');
+    expect(a.screen()).toContain('A part of your idea then leaves this computer');
+    await a.press(KEY.enter, KEY.enter);
+    expect(jobs).toEqual([{ small: 'ask', similar: true, model: 'opus', effort: 'high' }]);
+    expect(a.screen()).toContain('The documents are ready.');
+    const b = open({ context: fresh({ documents: 'started' }), startProject });
+    await b.press(KEY.down);
+    expect(b.screen()).toContain('› Continue the project');
+    await b.press(KEY.enter);
+    expect(jobs[1]).toBeNull();
+  });
+
+  // Asks for one text or list and shows what came back.
+  const asking = (ask: (ui: Parameters<AppProps['startProject']>[2]) => Promise<unknown>) => {
+    const got: unknown[] = [];
+    const a = open({ context: fresh(), startProject: async (_c, _x, ui) => (got.push(await ask(ui)), { code: 0, text: 'end' }) });
+    return { ...a, got, begin: () => a.press(...begin, KEY.enter, KEY.enter) };
+  };
+
+  it('long text: enter is a new line, the arrows go through the lines, ctrl+d sends', async () => {
+    const a = asking((ui) => ui.write('Your idea', 'Anything.'));
+    await a.begin();
+    expect(a.screen()).toContain('ctrl+d send');
+    // An empty text is not sent.
+    await a.press(CTRL_D);
+    expect(a.got).toEqual([]);
+    await a.press('one', KEY.enter, 'three', KEY.up, KEY.end, KEY.enter, 'two?', KEY.down, KEY.end, '!');
+    expect(a.screen()).toMatch(/one *\n *two\? *\n *three!▌/);
+    // Escape does not throw away what is written.
+    await a.press(KEY.esc, '\x1b[200~\nfour\r\nfive\x1b[201~', CTRL_D);
+    expect(a.got).toEqual(['one\ntwo?\nthree!\nfour\nfive']);
+  });
+
+  it('escape goes back from an empty text', async () => {
+    const a = asking((ui) => ui.write('Your idea', 'Anything.'));
+    await a.begin();
+    await a.press(KEY.esc);
+    expect(a.got).toEqual([null]);
+  });
+
+  it('a text longer than the window keeps the cursor in view', async () => {
+    const a = asking((ui) => ui.write('Your idea', 'Anything.'));
+    a.size(60, 16);
+    await a.begin();
+    await a.press(`\x1b[200~${Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n')}\x1b[201~`);
+    expect(a.screen()).toContain('line 39▌');
+    expect(a.screen()).not.toContain('line 3 ');
+    expect(a.screen().split('\n').length).toBeLessThanOrEqual(16);
+  });
+
+  it('a list: space turns a line on, a all of them, with the sum below; escape stops', async () => {
+    const list = [{ label: 'src/**', detail: '3 files', on: false }, { label: 'docs/**', on: true }];
+    const ask = (ui: Parameters<AppProps['startProject']>[2]) => ui.pick('What to read', 'Only reads.', list, (chosen) => `chosen: ${chosen.length}`);
+    const a = asking(ask);
+    await a.begin();
+    expect(a.screen()).toMatch(/› \[ \] src\/\*\* {2}3 files\n +\[x\] docs/);
+    await a.press(' ', KEY.down, ' ');
+    expect(a.screen()).toContain('chosen: 1');
+    await a.press(KEY.enter);
+    expect(a.got).toEqual([[0]]);
+    const b = asking(ask);
+    await b.begin();
+    await b.press('a', KEY.enter);
+    expect(b.got).toEqual([[0, 1]]);
+    const c = asking(ask);
+    await c.begin();
+    await c.press(KEY.esc);
+    expect(c.got).toEqual([null]);
+  });
+});
+
 describe('open questions', () => {
   it('a list with what holds for now; enter answers one', async () => {
     const ids: string[] = [];
@@ -196,6 +287,18 @@ describe('open questions', () => {
     await a.press(KEY.enter, KEY.enter, KEY.enter);
     expect(a.starts).toEqual([]);
     expect(a.screen()).toContain('cannot start before you answer Q-1 (Limit?)');
+  });
+
+  it('a branch that waits for an answer of the documents cannot be planned', async () => {
+    const roadmap = [{ name: 'Phase 1', text: '', branches: ['feat/invoice-list', 'feat/invoice-export'] }];
+    const jobs: unknown[] = [];
+    const a = open({ context: context({ roadmap, open: [entry({ branch: 'project', blocks: true, needs: ['feat/invoice-list'] })] }), startPlan: (_c, job) => (jobs.push(job), never()) });
+    await a.press(KEY.down, KEY.enter, KEY.enter, KEY.enter);
+    expect(a.screen()).toContain('This cannot be planned before you answer Q-1 (Limit?).');
+    expect(jobs).toEqual([]);
+    // The next branch does not rest on it.
+    await a.press(KEY.up, KEY.up, KEY.up, KEY.right, KEY.enter, KEY.enter);
+    expect(jobs).toMatchObject([{ branches: ['feat/invoice-export'] }]);
   });
 
   it('l on the config screen changes what answering later does', async () => {
