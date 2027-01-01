@@ -10,14 +10,17 @@ import type { Outcome, Project, RunOptions, Ui } from '../debate/project.ts';
 import { Pause, Stop } from '../debate/types.ts';
 import type { AgentConfig, State } from '../debate/types.ts';
 import { mergeConfig } from '../init/init.mjs';
-import { answerLines, bodyOf, decisionsOf, plannedOn, planFile, resolveDecision } from './file.ts';
-import { applyLate, comparePlan, lateAnswer, nextJob, planBranch, planState } from './planning.ts';
+import { answerLines, bodyOf, decisionsOf, openLine, plannedOn, planFile, resolveDecision } from './file.ts';
+import { applyLate, branchIntro, comparePlan, lateAnswer, nextJob, planBranch, planState } from './planning.ts';
 import type { PlanDeps } from './planning.ts';
-import { PLANS_DIR, QUESTIONS_FILE, changeQuestion, closeQuestion, markedFiles, openQuestions, parseQuestions, planPath, planWaits, removeMarks } from './questions.ts';
+import { PLANS_DIR, QUESTIONS_FILE, changeQuestion, closeQuestion, concerns, markedFiles, openQuestions, parseQuestions, planPath, planWaits, removeMarks } from './questions.ts';
 import type { OpenQuestion } from './questions.ts';
 import { addBranch } from './roadmap.ts';
 import type { RoadmapPhase } from './roadmap.ts';
 import { applyRules, writeAll } from './rules.ts';
+
+// Questions of the documents without which a branch cannot be planned.
+export const heldBy = (open: OpenQuestion[], branch: string) => open.filter((e) => e.blocks && !e.answer && e.branch !== branch && concerns(e, branch));
 
 export const planBranchOf = (path: string) => (path.startsWith(`${PLANS_DIR}/`) && path.endsWith('.md') ? path.slice(PLANS_DIR.length + 1, -3) : '');
 export const hasPlan = (root: string, branch: string) => existsSync(join(root, planPath(branch)));
@@ -28,22 +31,23 @@ const write = (path: string, text: string) => {
   writeFileSync(path, text);
 };
 
-const planningModel = (p: Project): AgentConfig => ({ model: p.cfg.plan.model, effort: p.cfg.plan.effort });
-const optionsOf = (p: Project, o: RunOptions, agent: AgentConfig) => ({ project: projectOf(p, o.pluginRoot), agent, budgetStepUsd: p.cfg.debate.budgetStepUsd });
+export const planningModel = (p: Project): AgentConfig => ({ model: p.cfg.plan.model, effort: p.cfg.plan.effort });
+export const optionsOf = (p: Project, o: RunOptions, agent: AgentConfig) => ({ project: projectOf(p, o.pluginRoot), agent, budgetStepUsd: p.cfg.debate.budgetStepUsd });
 
 // Runs a planning job with the project's files behind it. `path` is the plan file, when it is not the one named after the branch.
 function withPlanDeps<T>(p: Project, state: State, o: RunOptions, ui: Ui, work: (d: PlanDeps) => Promise<T>, path?: string): Promise<T> {
   const { root } = p;
+  const open = () => openQuestions(root);
   // Before the branch has a name there is nowhere to save. An answer to an open question is not continued, it is given again.
   const save = (s: State) => s.branch && s.planning!.job !== 'late' && writeState(planStatePath(p, s.branch), s);
   return withDeps(p, state, o, ui, save, (deps) =>
     work({
       ...deps,
       questions: { ...deps.questions, add: (q, way) => (way === 'wait' && state.planning!.job === 'late' ? '' : deps.questions.add(q, way)) },
-      instructions: readFileSync(join(o.pluginRoot, 'skills/plan/references/planning.md'), 'utf8'),
+      intro: branchIntro(readFileSync(join(o.pluginRoot, 'skills/plan/references/planning.md'), 'utf8'), p.cfg.plan, open),
       sections: p.cfg.plan,
       commit: () => git(root, 'rev-parse', '--short', 'HEAD'),
-      open: () => openQuestions(root),
+      open,
       writePlan: (branch, text) => write(join(root, path ?? planPath(branch)), text),
       checkRules(r) {
         try {
@@ -71,7 +75,7 @@ function withPlanDeps<T>(p: Project, state: State, o: RunOptions, ui: Ui, work: 
 }
 
 // A paused or stopped job is an outcome too.
-async function outcome(job: () => Promise<Outcome>, after: string): Promise<Outcome> {
+export async function outcome(job: () => Promise<Outcome>, after: string): Promise<Outcome> {
   try {
     return await job();
   } catch (e) {
@@ -82,7 +86,7 @@ async function outcome(job: () => Promise<Outcome>, after: string): Promise<Outc
 }
 
 // Asked once per project, before its first plan.
-async function askLanguages(p: Project, ui: Ui) {
+export async function askLanguages(p: Project, ui: Ui) {
   const system = new Intl.DisplayNames(['en'], { type: 'language' }).of(Intl.DateTimeFormat().resolvedOptions().locale.split('-')[0])!;
   const options = [...new Set([system, 'English'])].map((label) => ({ label, description: label === system ? 'the language of this computer' : 'the language of most code and documents' }));
   const texts = { questions: 'In which language do the agents ask you questions in this project?', documents: 'In which language are the plans, rules and other documents of this project?' };
@@ -143,6 +147,8 @@ export const newPlan = (p: Project, job: PlanJob, o: RunOptions, ui: Ui): Promis
     if (!(await works(p.root, 'rev-parse', '--verify', '--quiet', 'HEAD'))) return { code: 1, text: 'This repo has no commit yet. Make the first one, then plan a branch.' };
     await askLanguages(p, ui);
     const { phase, branches } = job;
+    const held = branches.flatMap((b) => heldBy(openQuestions(p.root), b).map((e) => `${b} waits for ${e.id} ${e.question}`));
+    if (held.length) return { code: 1, text: `${held.join('\n')}\nAnswer under "Open questions" on the first screen, then plan the branch.` };
     let task = '';
     if (!branches.length) {
       const a = await ui.answer('devloop', { question: 'What should the branch do? Write what you know, also what it must not do.', options: [] }, 1, 1);
@@ -156,6 +162,8 @@ export const newPlan = (p: Project, job: PlanJob, o: RunOptions, ui: Ui): Promis
     const waiting: string[] = [];
     for (const branch of branches.length ? branches : ['']) {
       const state = planState({ branch, task: task || `The branch \`${branch}\` from the roadmap.`, roadmap: phase?.text ?? '', shared }, optionsOf(p, o, job.agent));
+      // What the documents left open holds for this branch too, so its plan and code say so.
+      if (branch) state.planning!.kept = openQuestions(p.root).filter((e) => !e.answer && e.needs?.includes(branch)).map(openLine);
       try {
         await withPlanDeps(p, state, o, ui, (d) => planBranch(state, d, p.cfg.skills));
         ready.push(state.branch);

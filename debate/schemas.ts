@@ -42,6 +42,20 @@ export const planSchema = obj({ plan: str, questions });
 export const compareSchema = obj({ fits: { type: 'boolean' }, plan: str, questions });
 export const lateSchema = obj({ same: { type: 'boolean' }, plan: str, rules, code: { type: 'array', items: str }, branch: str, content: str, questions });
 
+// The documents of a project from zero. `files` are whole new texts, `changes` exact edits of accepted documents.
+const documents = {
+  files: { type: 'array', items: obj({ path: str, text: str }) },
+  changes: rules,
+  records: { type: 'array', items: obj({ title: str, text: str }) },
+  needs: { type: 'array', items: obj({ id: str, branches: { type: 'array', items: str } }), description: 'For every open question of the documents, the branches of the roadmap that rest on its answer. Empty before there is a roadmap.' },
+};
+export const understoodSchema = obj({ text: str, questions });
+export const documentsSchema = obj({ ...documents, questions });
+export const designSchema = obj({ ...documents, page: obj({ lang: str, title: str, css: str, body: str, script: str }), questions });
+export const changeSchema = obj({ ...documents, branch: str, content: str, questions });
+export const termsSchema = obj({ terms: { type: 'array', items: str }, questions });
+export const factsSchema = obj({ facts: { type: 'array', items: obj({ term: str, text: str, sources: { type: 'array', items: str } }) } });
+
 export const reviewSchema = obj({ findings: { type: 'array', items: finding }, summary: str, questions });
 
 export const implementerSchema = obj({

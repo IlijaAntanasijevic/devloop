@@ -1,13 +1,13 @@
 // The project a command runs in, and what the agents need from it: git, the config, the saved states and the lists in docs/.
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { globSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { CONFIG_FILE, loadConfig } from '../checks/config.mjs';
 import { mergeConfig } from '../init/init.mjs';
-import { addQuestion, closeQuestion, nowText, openQuestions, planWaits } from '../plan/questions.ts';
+import { PROJECT, addQuestion, closeQuestion, nowText, openQuestions, planWaits } from '../plan/questions.ts';
 import type { OpenQuestion } from '../plan/questions.ts';
 import { parseRoadmap } from '../plan/roadmap.ts';
 import type { RoadmapPhase } from '../plan/roadmap.ts';
@@ -28,6 +28,7 @@ const sh = promisify(execFile);
 export const git = async (root: string, ...args: string[]) => (await sh('git', args, { cwd: root, maxBuffer: 64 << 20 })).stdout.trim();
 export const works = (root: string, ...args: string[]) => git(root, ...args).then(() => true, () => false);
 
+export const BUSINESS = 'docs/BUSINESS.md';
 export const projectDir = () => git(process.cwd(), 'rev-parse', '--show-toplevel');
 export const branchDir = (root: string, cfg: { debate: { dir: string } }, branch: string) => join(root, cfg.debate.dir, branch);
 
@@ -50,6 +51,10 @@ export type Project = {
   open: OpenQuestion[];
   unfinished: { branch: string; detail: string }[];
   roadmap: RoadmapPhase[];
+  // False in a folder that is not a git repo yet; there only a new project can start.
+  git: boolean;
+  // The documents of a project from zero: not begun, still being written, or there.
+  documents: 'none' | 'started' | 'done';
 };
 
 export async function readState(path: string): Promise<State | undefined> {
@@ -68,6 +73,7 @@ export function writeState(path: string, s: State) {
   renameSync(`${path}.tmp`, path);
 }
 
+export const projectStatePath = (p: Pick<Project, 'root' | 'cfg'>) => join(p.root, p.cfg.debate.dir, 'project.json');
 export const planStatePath = (p: Pick<Project, 'root' | 'cfg'>, branch: string) => join(branchDir(p.root, p.cfg, branch), 'plan.json');
 
 async function unfinishedPlans(root: string, cfg: Project['cfg'], open: OpenQuestion[]): Promise<Project['unfinished']> {
@@ -90,6 +96,11 @@ export function readRoadmap(root: string, cfg: Project['cfg']): string {
 }
 
 export async function openProject(): Promise<Project> {
+  if (!(await works(process.cwd(), 'rev-parse', '--show-toplevel'))) {
+    const root = process.cwd();
+    const cfg = loadConfig(root);
+    return { root, cfg, branch: '', dir: branchDir(root, cfg, ''), problem: 'This folder is not a git repo yet. "New project" on the first screen of devloop makes one.', open: [], unfinished: [], roadmap: [], git: false, documents: 'none' };
+  }
   const root = await projectDir();
   const cfg = loadConfig(root);
   const branch = await git(root, 'branch', '--show-current');
@@ -101,7 +112,8 @@ export async function openProject(): Promise<Project> {
   const saved = branch ? await readState(join(dir, 'state.json')) : undefined;
   const open = openQuestions(root);
   const form = new RegExp(cfg.git.branch);
-  return { root, cfg, branch, dir, problem, saved, open, unfinished: await unfinishedPlans(root, cfg, open), roadmap: parseRoadmap(readRoadmap(root, cfg), (b) => form.test(b)) };
+  const documents = (await readState(projectStatePath({ root, cfg })))?.phase === 'planning' ? 'started' : existsSync(join(root, BUSINESS)) ? 'done' : 'none';
+  return { root, cfg, branch, dir, problem, saved, open, unfinished: await unfinishedPlans(root, cfg, open), roadmap: parseRoadmap(readRoadmap(root, cfg), (b) => form.test(b)), git: true, documents };
 }
 
 export const projectOf = (p: Pick<Project, 'cfg'>, pluginRoot: string) => projectText(p.cfg, `node "${join(pluginRoot, 'bin/devloop.mjs')}"`);
@@ -122,6 +134,12 @@ export type Ui = Pick<Deps, 'ask' | 'answer' | 'confirm' | 'log' | 'waitUntil'> 
   listen(name: string): Omit<Listener, 'limits'>;
   // Lets the terminal follow the calls, the checks and the saved state, and pause the run.
   watch?(deps: Deps, state: State): Deps;
+};
+// Planning a project from zero runs only on the full screen: long text of the owner (null goes back), and a list to choose from (null stops).
+export type Choosable = { label: string; detail?: string; on: boolean };
+export type FullUi = Ui & {
+  write(title: string, hint: string): Promise<string | null>;
+  pick(title: string, text: string, items: Choosable[], sum?: (chosen: number[]) => string): Promise<number[] | null>;
 };
 export type RunOptions = { pluginRoot: string; keepAwake: boolean; effort?: Effort; securityEffort?: Effort };
 // `report`: a debate ran, so its report belongs under the text. `plan` is a plan ready for its debate, on its branch.
@@ -171,11 +189,11 @@ export async function withDeps<T>(p: Project, state: State, o: RunOptions, ui: U
         addQuestion(root, {
           question: q.question,
           options: q.options,
-          branch: state.branch,
+          branch: state.planning?.documents ? PROJECT : state.branch,
           blocks: way === 'wait',
           why: q.why ?? '',
           sensitive: q.sensitive && q.sensitive !== 'no' ? q.sensitive : '',
-          now: nowText(q, way, state.phase),
+          now: nowText(q, way, state.planning?.documents ? PROJECT : state.phase),
         }),
       answer: (id) => openQuestions(root).find((e) => e.id === id)?.answer ?? '',
       close: (id) => closeQuestion(root, id),

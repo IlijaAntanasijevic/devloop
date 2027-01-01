@@ -1,6 +1,6 @@
 // What the run screen shows: the full-screen side of the debate's Ui, kept outside React because the loop writes to it.
 import { clean } from '../debate/events.ts';
-import type { Ui } from '../debate/project.ts';
+import type { Choosable, FullUi } from '../debate/project.ts';
 import { LATER, marks, sleepUntil } from '../debate/terminal.ts';
 import { Pause } from '../debate/types.ts';
 import type { ImplementerOutput, Judgement, Limits, Review, State, VerifyResult, Way } from '../debate/types.ts';
@@ -21,6 +21,10 @@ export type Prompt = {
   options: { key: string; label: string; detail?: string }[];
   // The keys of the options that take the owner's own words.
   own?: string[];
+  // Instead of options: a field for long text, or a list to turn on and off. `done` without text goes back or stops.
+  long?: boolean;
+  list?: Choosable[];
+  sum?(chosen: number[]): string;
   done(key: string, own?: string): void;
 };
 
@@ -39,13 +43,15 @@ export function summary(output: unknown, changed: number): string {
   return changed ? `changed ${plural(changed, 'file')}` : 'done';
 }
 
+const PROJECT = [['Idea', 'tell'], ['Check', 'check'], ['Business', 'business'], ['Rules', 'rules'], ['Architecture', 'architecture'], ['Design', 'design'], ['Protections', 'protections'], ['Roadmap', 'roadmap'], ['Last look', 'commit']];
+
 export type Mark = 'done' | 'now' | 'todo';
 export function phases(s: State): { label: string; mark: Mark }[] {
   const marked = (labels: string[], at: number) => labels.map((label, i) => ({ label, mark: (i < at ? 'done' : i === at ? 'now' : 'todo') as Mark }));
   if (s.planning) {
     const { job, done, shared } = s.planning;
-    if (job !== 'new') return marked([job === 'compare' ? 'Compare' : 'Late answer'], s.phase === 'done' ? 1 : 0);
-    const steps = [...(shared ? [['Shared', 'shared']] : []), ['Draft', 'draft'], ['Questions', 'critic'], ['Plan', 'accept']];
+    if (job !== 'new' && job !== 'project') return marked([job === 'compare' ? 'Compare' : 'Late answer'], s.phase === 'done' ? 1 : 0);
+    const steps = job === 'project' ? PROJECT : [...(shared ? [['Shared', 'shared']] : []), ['Draft', 'draft'], ['Questions', 'critic'], ['Plan', 'accept']];
     const at = steps.findIndex(([, step]) => !done.includes(step));
     return marked(steps.map(([label]) => label), s.phase === 'done' || at < 0 ? steps.length : at);
   }
@@ -136,7 +142,9 @@ export function runView(away?: Way) {
       changed();
     });
 
-  const ui: Ui = {
+  const ui: FullUi = {
+    write: (title, hint) => prompt({ title, question: hint, options: [], long: true }, (_, own) => own ?? null),
+    pick: (title, text, list, sum) => prompt({ title, question: text, options: [], list, sum }, (_, own): number[] | null => (own === undefined ? null : JSON.parse(own))),
     ask: (question, choices) =>
       prompt({ title: 'devloop asks', question: clean(question), options: Object.entries(choices).map(([key, label]) => ({ key, label })) }, (key) => key),
     answer: (agent, q, n, total, talk = []) =>

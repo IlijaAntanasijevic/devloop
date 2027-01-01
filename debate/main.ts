@@ -3,14 +3,14 @@ import { writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { CONFIG_FILE, loadConfig } from '../checks/config.mjs';
-import { QUESTIONS_FILE, closeQuestion, openQuestions, planWaits, settleFiles } from '../plan/questions.ts';
+import { PROJECT, QUESTIONS_FILE, closeQuestion, concerns, openQuestions, planWaits, settleFiles } from '../plan/questions.ts';
 import { compareBefore, finalAnswer, planBranchOf } from '../plan/run.ts';
 import { USAGE, parseCli } from './args.ts';
 import type { Cli } from './args.ts';
 import { commitMessage, runDebate } from './loop.ts';
 import { parsePlan } from './plan.ts';
 import { riskyTopics } from './profile.ts';
-import { branchDir, freshState, git, openProject, planStatePath, projectDir, readState, unknownProfile, withDeps, writeState } from './project.ts';
+import { branchDir, freshState, git, openProject, planStatePath, projectDir, projectStatePath, readState, unknownProfile, withDeps, writeState } from './project.ts';
 import type { Outcome, Project, RunOptions, Ui } from './project.ts';
 import { nextSteps, renderReport } from './report.ts';
 import { skillNames } from './skills.ts';
@@ -34,13 +34,13 @@ export async function check(name: 'check' | 'verify'): Promise<number> {
   return result.ok ? 0 : 1;
 }
 
-// `devloop stats [branch]`
+// `devloop stats [branch]`, or `devloop stats project` for the documents of the project.
 export async function stats(branch?: string): Promise<number> {
   const root = await projectDir();
   const cfg = loadConfig(root);
   const name = branch ?? (await git(root, 'branch', '--show-current'));
   const path = join(branchDir(root, cfg, name), 'state.json');
-  const planning = await readState(planStatePath({ root, cfg }, name));
+  const planning = await readState(name === PROJECT ? projectStatePath({ root, cfg }) : planStatePath({ root, cfg }, name));
   const state = (await readState(path)) ?? planning;
   if (!state) {
     console.error(`No readable debate or plan for branch "${name}" in ${path}.`);
@@ -61,7 +61,7 @@ export async function planCheck(path: string): Promise<number> {
   try {
     const { paths } = parsePlan(await readFile(path, 'utf8'), cfg.plan);
     const branch = planBranchOf(relative(root, resolve(path)));
-    const waiting = openQuestions(root).filter((e) => e.branch === branch && e.blocks);
+    const waiting = openQuestions(root).filter((e) => concerns(e, branch) && e.blocks);
     console.log([
       `Paths: ${paths.join(', ')}`,
       `Skills of the implementer: ${skillNames(cfg.skills, 'implementer', paths).join(', ') || 'none'}`,
@@ -78,11 +78,11 @@ export async function planCheck(path: string): Promise<number> {
 // Runs a debate to its end or pause. Exit code 0 done, 1 cannot start, 2 stopped or paused.
 export async function run(p: Project, state: State, o: RunOptions, ui: Ui): Promise<Outcome> {
   const { root, cfg } = p;
-  const mine = () => openQuestions(root).filter((e) => e.branch === state.branch);
+  const mine = () => openQuestions(root).filter((e) => concerns(e, state.branch));
   const reportPath = join(p.dir, 'report.md');
   if (state.phase === 'implementation' && !state.rounds.length) {
     const about = [state.branch, planBranchOf(state.planPath ?? '')];
-    const own = openQuestions(root).filter((e) => about.includes(e.branch));
+    const own = openQuestions(root).filter((e) => about.some((b) => concerns(e, b)));
     const waiting = own.filter((e) => e.blocks && (planWaits(e) || !e.answer));
     if (waiting.length) return { code: 1, text: `This debate cannot start: ${waiting.map((e) => `${e.id} ${e.question}`).join('; ')}\nAnswer under "Open questions" on the first screen or in ${QUESTIONS_FILE}${waiting.some(planWaits) ? ', then continue the plan' : ''}.` };
     try {

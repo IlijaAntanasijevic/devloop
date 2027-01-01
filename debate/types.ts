@@ -1,5 +1,5 @@
 // The CLI calls them as `devloop:<name>`.
-export type AgentName = 'implementer' | 'critic' | 'reviewer-security' | 'reviewer-arch' | 'judge' | 'planner';
+export type AgentName = 'implementer' | 'critic' | 'reviewer-security' | 'reviewer-arch' | 'judge' | 'planner' | 'docs-critic' | 'researcher';
 
 export type Finding = {
   id: string;
@@ -59,7 +59,9 @@ export type VerifyResult = { ok: boolean; output: string; log?: string; ms?: num
 
 export type AgentConfig = { model: string; effort: string };
 // One entry per agent; `command` is for /code-review and /security-review.
-export type Profile = Record<Exclude<AgentName, 'planner'> | 'command', AgentConfig> & { planner?: AgentConfig };
+// The agents of a planning job run on the planning model, so a profile does not name them.
+type Planners = 'planner' | 'docs-critic' | 'researcher';
+export type Profile = Record<Exclude<AgentName, Planners> | 'command', AgentConfig> & Partial<Record<Planners, AgentConfig>>;
 
 export type Tokens = { input: number; cacheRead: number; cacheWrite: number; output: number };
 // What one `claude` run used; from the CLI, `tokens` is the total of the session, like the cost. `context` is what each tool or command put into the context, in characters.
@@ -110,8 +112,8 @@ export type State = {
   planPath?: string;
   phase: Phase;
   round: number;
-  // Session per agent, phase and round: the latest cumulative cost the CLI reported, skills and owner answers already sent.
-  sessions: Record<string, { id: string; started: boolean; costUsd: number; tokens?: Tokens; skills: string[]; answers?: number }>;
+  // Session per agent, phase and round: the latest cumulative cost the CLI reported, and what was already sent: skills, owner answers and the planner's introduction.
+  sessions: Record<string, { id: string; started: boolean; costUsd: number; tokens?: Tokens; skills: string[]; answers?: number; intro?: boolean }>;
   rounds: RoundLog[];
   calls: CallLog[];
   owner: OwnerDecision[];
@@ -125,7 +127,33 @@ export type State = {
 };
 
 // `done` holds the finished steps; `kept` the lines of Decisions the plan file already had; answers before `from` belong to the rules or an earlier plan.
-export type Planning = { job: 'new' | 'compare' | 'late'; task: string; roadmap: string; shared: boolean; done: string[]; open: string[]; kept: string[]; from: number };
+// `project` writes the documents of a project from zero, `change` corrects them later; both have `documents`.
+export type Planning = { job: 'new' | 'compare' | 'late' | 'project' | 'change'; task: string; roadmap: string; shared: boolean; done: string[]; open: string[]; kept: string[]; from: number; documents?: DocumentsWork };
+
+// What the owner gave to start from: a file has no `parts`; of a folder the owner chose these, relative to it: a file, or `<folder>/**`.
+export type Source = { path: string; parts?: string[] };
+export type DocumentsWork = {
+  // The owner's own words.
+  idea: string;
+  sources: Source[];
+  // A small choice is a question of its own, or a marked proposal in the document.
+  small: 'ask' | 'mark';
+  // Whether similar products are looked up; then a part of the idea leaves the computer.
+  similar: boolean;
+  // The summary the owner accepted.
+  understood: string;
+  // What the researcher found, for the next step only.
+  facts: string;
+  // What the planner wants looked up, while the owner has not answered.
+  terms?: string[];
+  design?: 'static' | 'clickable' | 'skip';
+  // A document the owner still reads, so a stop does not lose it.
+  draft?: { step: string; out: unknown };
+  // The files devloop wrote, for the first commit.
+  written: string[];
+  // The corrections after docs-critic changed nothing, so it does not read again.
+  settled?: boolean;
+};
 
 // `start` is the first round of this answer, because one branch can get several.
 export type LateAnswer = { id: string; question: string; now: string; answer: string; code: string[]; sensitive: boolean; start: number };
@@ -176,6 +204,8 @@ export type AgentCall = {
   schema?: object;
   // The implementer before the debate: it looks for questions and writes nothing.
   readOnly?: boolean;
+  // What the owner gave outside the project; the agent may read exactly that.
+  sources?: Source[];
 };
 
 // `costUsd` is the CLI's total for the whole session, earlier resumed runs included.

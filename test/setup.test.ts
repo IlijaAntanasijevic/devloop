@@ -17,7 +17,7 @@ import { write } from './gitrepo.ts';
 const { profiles } = DEFAULTS.debate;
 function context(o: Partial<Project> = {}, flags: Flags = {}): Context {
   const root = mkdtempSync(join(tmpdir(), 'setup-'));
-  const project = { root, cfg: DEFAULTS, branch: 'feat/a-b', dir: join(root, '.debate/feat/a-b'), problem: null, open: [], unfinished: [], roadmap: [], ...o };
+  const project = { root, cfg: DEFAULTS, branch: 'feat/a-b', dir: join(root, '.debate/feat/a-b'), problem: null, open: [], unfinished: [], roadmap: [], git: true, documents: 'done' as const, ...o };
   return { project, flags, plans: [{ path: 'new.md', text: 'PLAN new' }, { path: 'docs/plans/feat/a-b.md', text: 'PLAN payments' }] };
 }
 const saved = (o: Partial<State> = {}): State => ({

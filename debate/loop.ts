@@ -36,11 +36,12 @@ const TOOLS_STEPS: (keyof RoundLog)[] = ['codeReview', 'securityReview', 'implem
 const TOOLS_NEXT_STEPS: (keyof RoundLog)[] = ['implementer', 'verify'];
 const STEP_KEYS = [...new Set([...IMPLEMENTATION_STEPS, ...REVIEW_FIX_STEPS, ...TOOLS_STEPS])];
 export const PLANNING_STEPS = ['shared', 'draft', 'implementer', 'critic', 'plan', 'accept'];
+export const PROJECT_STEPS = ['tell', 'check', 'business', 'rules', 'architecture', 'design', 'protections', 'roadmap', 'docs-critic-1', 'commit'];
 
 // Done steps against the fewest still ahead if every step from now ends clean.
 export function progress(s: State): { done: number; remaining: number; percent: number } {
   if (s.planning) {
-    const steps = PLANNING_STEPS.filter((k) => k !== 'shared' || s.planning!.shared);
+    const steps = s.planning.job === 'project' ? PROJECT_STEPS : PLANNING_STEPS.filter((k) => k !== 'shared' || s.planning!.shared);
     const done = steps.filter((k) => s.phase === 'done' || s.planning!.done.includes(k)).length;
     return { done, remaining: steps.length - done, percent: Math.floor((100 * done) / steps.length) };
   }
@@ -111,7 +112,7 @@ const dismissed = (s: State, id: string) =>
   s.owner.some((o) => o.id === id && o.choice === 'dismiss' && (s.phase !== 'late' || (o.phase === 'late' && o.round >= s.late!.start)));
 
 // The first message of a session carries the project facts next to the plan.
-export const planWithProject = (s: State) => P.join(P.projectBlock(s.project), P.planBlock(s.plan));
+export const planWithProject = (s: State) => P.join(P.projectBlock(s.project), s.plan && P.planBlock(s.plan));
 
 async function step<T>(c: Ctx, log: RoundLog, key: keyof RoundLog, run: () => Promise<T>): Promise<T> {
   if (log[key] === undefined) {
@@ -169,7 +170,7 @@ export function session(c: Ctx, key: string) {
   return (c.state.sessions[key] ??= { id: c.deps.newId(), started: false, costUsd: 0, skills: [] });
 }
 
-async function call<T>(c: Ctx, agent: AgentName | 'command', key: string, prompt: string, schema?: object): Promise<{ output: T; text: string }> {
+export async function call<T>(c: Ctx, agent: AgentName | 'command', key: string, prompt: string, schema?: object): Promise<{ output: T; text: string }> {
   const s = session(c, key);
   const { phase, round } = c.state;
   const name = agent === 'command' ? prompt : agent;
@@ -185,9 +186,10 @@ async function call<T>(c: Ctx, agent: AgentName | 'command', key: string, prompt
     }
     s.costUsd = Math.max(s.costUsd, costUsd);
   };
-  // Owner answers this session has not seen yet go to every agent; a slash command takes no extra text.
+  // Owner answers this session has not seen yet go to every agent. A slash command takes no extra text, and nothing about the project may reach the researcher, who is on the internet.
   const seen = c.state.answers.length;
-  if (agent !== 'command') prompt = P.join(prompt, P.ownerBlock(c.state.answers.slice(s.answers ?? 0)));
+  const told = agent !== 'command' && agent !== 'researcher';
+  if (told) prompt = P.join(prompt, P.ownerBlock(c.state.answers.slice(s.answers ?? 0)));
   for (;;) {
     // Asked before the call, so a stop never throws away an answer already paid for.
     // Serialized: the two parallel reviewers must not ask twice (or call after a stop).
@@ -195,10 +197,10 @@ async function call<T>(c: Ctx, agent: AgentName | 'command', key: string, prompt
     c.gateLock = turn.catch(() => undefined);
     await turn;
     try {
-      const reply = await c.deps.callAgent({ agent, name, model, effort, prompt, sessionId: s.id, resume: s.started, schema, ...(phase === 'planning' && { readOnly: true }) });
+      const reply = await c.deps.callAgent({ agent, name, model, effort, prompt, sessionId: s.id, resume: s.started, schema, ...(phase === 'planning' && { readOnly: true }), ...(agent === 'planner' && { sources: c.state.planning?.documents?.sources }) });
       s.started = true;
       book(reply.costUsd, reply.run);
-      if (agent !== 'command') s.answers = seen;
+      if (told) s.answers = seen;
       return { output: reply.output as T, text: reply.text };
     } catch (e) {
       if (!(e instanceof AgentError)) throw e;
@@ -259,6 +261,7 @@ async function chooseWay({ deps }: Ctx): Promise<Way> {
 // The questions of one batch, one by one. Every answer is saved at once, so leaving in the middle loses none.
 export async function settle(c: Ctx, agent: AgentName, key: string, items: Pending[]) {
   const { state, deps } = c;
+  const inDocuments = !!state.planning?.documents;
   while (items.length) {
     const it = items[0];
     const { q } = it;
@@ -283,10 +286,15 @@ export async function settle(c: Ctx, agent: AgentName, key: string, items: Pendi
       // A remembered choice does not count here: the strictest variant holds until the owner answers.
       const how = q.sensitive && q.sensitive !== 'no' ? 'strictest' : (way ?? (await chooseWay(c)));
       const id = deps.questions.add(q, how);
-      await record(P.postponed(id, nowText(q, how, state.phase), how === 'leave-out'), id);
+      const now = nowText(q, how, state.phase);
+      await record(inDocuments ? P.openInDocuments(id, now) : P.postponed(id, now, how === 'leave-out'), id);
     } else if (items.length > 1 && !it.deferred) {
       it.deferred = true;
       items.push(items.shift()!);
+    } else if (inDocuments) {
+      // It holds only the part of the documents that needs it, and later the branches that do.
+      const id = deps.questions.add(q, 'wait');
+      await record(P.openInDocuments(id, ''), id);
     } else {
       // Everything left blocks: it goes on the list, and a resume comes back to it.
       for (const x of items) {

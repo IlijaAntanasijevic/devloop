@@ -92,26 +92,44 @@ export function Menu<T extends string>({ items, onPick, children }: { items: { i
   );
 }
 
-function TextInput({ onDone, onCancel }: { onDone(text: string): void; onCancel(): void }) {
+// `long`: enter makes a new line and ctrl+d sends, so that no single key sends a text half written.
+function TextInput({ onDone, onCancel, long = false }: { onDone(text: string): void; onCancel(): void; long?: boolean }) {
   // A ref, because several keys can come before the next render.
   const v = useRef({ chars: [] as string[], at: 0 }).current;
   const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const cursor = useRef<DOMElement>(null);
   const insert = (text: string) => {
-    const add = [...clean(text).replace(/\n+/g, ' ')];
+    const lines = clean(text.replace(/\r\n?/g, '\n'));
+    const add = [...(long ? lines : lines.replace(/\n+/g, ' '))];
     v.chars.splice(v.at, 0, ...add);
     v.at += add.length;
   };
+  const start = (at: number) => v.chars.lastIndexOf('\n', at - 1) + 1;
+  const end = (at: number) => (v.chars.indexOf('\n', at) + 1 || v.chars.length + 1) - 1;
+  // To the same column of the line above or below; the arrows go by the lines of the text, not of the window.
+  const move = (by: 1 | -1) => {
+    const column = v.at - start(v.at);
+    const line = by < 0 ? start(v.at) - 1 : end(v.at) + 1;
+    if (line >= 0 && line <= v.chars.length) v.at = Math.min(start(line) + column, end(line));
+  };
   useInput((input, key) => {
-    if (key.escape) return onCancel();
-    if (key.leftArrow) v.at = Math.max(0, v.at - 1);
+    // A long text is not thrown away by one key.
+    if (key.escape) return long && v.chars.length ? undefined : onCancel();
+    if (long && key.ctrl && input === 'd') {
+      const text = v.chars.join('').trim();
+      return text ? onDone(text) : undefined;
+    }
+    if (long && (key.upArrow || key.downArrow)) move(key.upArrow ? -1 : 1);
+    else if (long && key.return) insert('\n');
+    else if (key.leftArrow) v.at = Math.max(0, v.at - 1);
     else if (key.rightArrow) v.at = Math.min(v.chars.length, v.at + 1);
-    else if (key.home) v.at = 0;
-    else if (key.end) v.at = v.chars.length;
+    else if (key.home) v.at = long ? start(v.at) : 0;
+    else if (key.end) v.at = long ? end(v.at) : v.chars.length;
     else if (key.backspace || key.delete) {
       if (v.at) v.chars.splice(--v.at, 1);
-    } else if (!key.ctrl && !key.meta && !key.return) insert(input.replace(/[\r\n]+$/, ''));
+    } else if (!key.ctrl && !key.meta && !key.return) insert(long ? input : input.replace(/[\r\n]+$/, ''));
     // Fast typing can bring the text and its enter as one input.
-    if (key.return || /[\r\n]$/.test(input)) {
+    if (!long && (key.return || /[\r\n]$/.test(input))) {
       const text = v.chars.join('').trim();
       if (text) return onDone(text);
     }
@@ -121,7 +139,56 @@ function TextInput({ onDone, onCancel }: { onDone(text: string): void; onCancel(
     insert(text.trimEnd());
     redraw();
   });
-  return <Text color={C.text}>› {v.chars.slice(0, v.at).join('')}▌{v.chars.slice(v.at).join('')}</Text>;
+  if (!long) return <Text color={C.text}>› {v.chars.slice(0, v.at).join('')}▌{v.chars.slice(v.at).join('')}</Text>;
+  const lines = [...v.chars.slice(0, v.at), '▌', ...v.chars.slice(v.at)].join('').split('\n');
+  const at = v.chars.slice(0, v.at).filter((x) => x === '\n').length;
+  return <Scroll show={cursor}>{lines.map((l, i) => <Box key={i} ref={i === at ? cursor : undefined} flexShrink={0}><Text color={C.text}>{l || ' '}</Text></Box>)}</Scroll>;
+}
+
+const Title = ({ text }: { text: string }) => <Text><Text color={C.onTurn} backgroundColor={C.turn} bold> {text} </Text></Text>;
+
+export function LongText({ prompt }: { prompt: Prompt }) {
+  return (
+    <Box flexDirection="column" flexGrow={1} flexBasis={0}>
+      <Box flexDirection="column" flexShrink={0} marginBottom={1}>
+        <Title text={prompt.title} />
+        <Text color={C.dim}>{prompt.question}</Text>
+      </Box>
+      <TextInput long onDone={(text) => prompt.done('', text)} onCancel={() => prompt.done('')} />
+    </Box>
+  );
+}
+
+// A list the owner turns on and off line by line; enter sends it, also empty.
+export function PickList({ prompt }: { prompt: Prompt }) {
+  const list = prompt.list!;
+  const [at, setAt] = useState(0);
+  const [on, setOn] = useState(() => list.map((x) => x.on));
+  const row = useRef<DOMElement>(null);
+  const chosen = on.flatMap((x, i) => (x ? [i] : []));
+  useInput((input, key) => {
+    if (key.upArrow) setAt((at + list.length - 1) % list.length);
+    if (key.downArrow) setAt((at + 1) % list.length);
+    if (input === ' ') setOn(on.map((x, i) => (i === at ? !x : x)));
+    if (input === 'a') setOn(on.map(() => !on.every(Boolean)));
+    if (key.escape) prompt.done('');
+    if (key.return) prompt.done('', JSON.stringify(chosen));
+  });
+  return (
+    <Box flexDirection="column" flexGrow={1} flexBasis={0}>
+      <Scroll show={row}>
+        <Title text={prompt.title} />
+        <Text color={C.dim}>{prompt.question}</Text>
+        <Text> </Text>
+        {list.map((x, i) => (
+          <Box key={i} ref={i === at ? row : undefined} flexShrink={0} backgroundColor={i === at ? C.selected : undefined}>
+            <Text color={C.text} wrap="truncate-end">{i === at ? '› ' : '  '}[{on[i] ? 'x' : ' '}] {x.label}{x.detail && <Text color={C.dim}>  {x.detail}</Text>}</Text>
+          </Box>
+        ))}
+      </Scroll>
+      {prompt.sum && <Box flexShrink={0}><Text color={C.text}>{prompt.sum(chosen)}</Text></Box>}
+    </Box>
+  );
 }
 
 // A letter only moves the choice and enter sends it, and nothing is chosen at first: one wrong key must not answer or end a debate.
@@ -148,7 +215,7 @@ export function Question({ prompt }: { prompt: Prompt }) {
   return (
     <Box flexDirection="column" flexGrow={1} flexBasis={0}>
       <Scroll show={chosen}>
-        <Text><Text color={C.onTurn} backgroundColor={C.turn} bold> {prompt.title} </Text></Text>
+        <Title text={prompt.title} />
         <Text> </Text>
         {prompt.text ? <Lines lines={prompt.text} /> : <Text color={C.text}>{prompt.question}</Text>}
         <Text> </Text>

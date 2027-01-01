@@ -9,9 +9,10 @@ import type { Project } from '../debate/project.ts';
 import { riskyTopics } from '../debate/profile.ts';
 import { PHASE } from '../debate/types.ts';
 import type { AgentConfig, Profile, State, Way } from '../debate/types.ts';
-import { hasPlan, planBranchOf } from '../plan/run.ts';
+import { hasPlan, heldBy, planBranchOf } from '../plan/run.ts';
 import type { PlanJob } from '../plan/run.ts';
-import { planWaits } from '../plan/questions.ts';
+import type { ProjectChoice } from '../plan/project.ts';
+import { concerns, planWaits } from '../plan/questions.ts';
 
 export type Plan = { path: string; text: string };
 export type Flags = { profile?: string; effort?: Effort; securityEffort?: Effort };
@@ -116,11 +117,11 @@ function touching(c: Context, x: Choice) {
   const plan = c.plans.find((p) => p.path === x.plan);
   const branches = [c.project.branch, planBranchOf(x.resume ? (c.project.saved?.planPath ?? '') : x.plan)];
   const text = x.resume ? c.project.saved!.plan : (plan?.text ?? '');
-  return c.project.open.filter((e) => branches.includes(e.branch) || e.files?.some((f) => text.includes(f)));
+  return c.project.open.filter((e) => branches.some((b) => concerns(e, b)) || e.files?.some((f) => text.includes(f)));
 }
 
 // A plan with a blocking question cannot start; a saved debate comes back to its question.
-export const waitsFor = (c: Context, x: Choice) => (x.resume ? [] : touching(c, x).filter((e) => e.blocks && [c.project.branch, planBranchOf(x.plan)].includes(e.branch) && (planWaits(e) || !e.answer)));
+export const waitsFor = (c: Context, x: Choice) => (x.resume ? [] : touching(c, x).filter((e) => e.blocks && [c.project.branch, planBranchOf(x.plan)].some((b) => concerns(e, b)) && (planWaits(e) || !e.answer)));
 
 export function change(c: Context, x: Choice, field: Field, by: 1 | -1): Choice {
   if (field === 'start' || lines(c, x).some((l) => l.fields.some((f) => f.field === field && f.fixed))) return x;
@@ -202,11 +203,16 @@ export function changePlan(c: Context, x: PlanChoice, field: PlanField, by: 1 | 
   return x;
 }
 
+// Open questions of the documents without which the chosen branches cannot be planned.
+export const planHeld = (c: Context, x: PlanChoice) => planJob(c, x).branches.flatMap((b) => heldBy(c.project.open, b));
+
 export function planHints(c: Context, x: PlanChoice): string[] {
   const phase = phaseOf(c, x.what);
   const { open, roadmap, cfg } = c.project;
-  const near = open.filter((e) => (x.what ? e.branch === x.what || phase?.branches.includes(e.branch) : true));
+  const near = open.filter((e) => (x.what ? concerns(e, x.what) || phase?.branches.includes(e.branch) : true));
+  const held = [...new Set(planHeld(c, x))];
   return [
+    ...(held.length ? [`This cannot be planned before you answer ${held.map((e) => `${e.id} (${e.question})`).join(', ')}.`] : []),
     ...(phase ? [`${phase.name}: ${phase.branches.length} branches, ${phase.branches.filter((b) => isFree(c, b)).length} without a plan.`] : []),
     ...(phase && phase.branches.every((b) => isFree(c, b)) ? ['The first plan of this phase, so what all its branches share is asked first.'] : []),
     ...(roadmap.length ? [] : [`${cfg.docs.roadmap} names no branches: a phase is a "## " heading, a branch is its name in backticks at the start of a table row or list item.`]),
@@ -215,3 +221,29 @@ export function planHints(c: Context, x: PlanChoice): string[] {
 }
 
 export const planJob = (c: Context, x: PlanChoice): PlanJob => ({ phase: phaseOf(c, x.what), branches: x.what ? (x.all ? together(c, x) : [x.what]) : [], agent: { model: x.model, effort: x.effort } });
+
+// New project: how small choices come up, whether similar products are looked up, and the planning model.
+export type ProjectField = 'small' | 'similar' | 'model' | 'effort' | 'start';
+
+export const firstProject = ({ project: { cfg } }: Context): ProjectChoice => ({ small: 'mark', similar: cfg.plan.similar, model: cfg.plan.model, effort: cfg.plan.effort });
+
+export const projectLines = (x: ProjectChoice): Line<ProjectField>[] => [
+  { label: 'small choices', fields: [{ field: 'small', value: x.small === 'mark' ? 'proposals I read in the text' : 'a question for each one' }] },
+  { label: 'look up similar products', fields: [{ field: 'similar', value: x.similar ? 'yes, by words I confirm' : 'no' }] },
+  { label: 'model and effort', fields: [{ field: 'model', value: x.model }, { field: 'effort', value: x.effort }] },
+  { label: '', fields: [{ field: 'start', value: 'Start the project' }] },
+];
+
+export function changeProject(c: Context, x: ProjectChoice, field: ProjectField, by: 1 | -1): ProjectChoice {
+  if (field === 'small') return { ...x, small: x.small === 'mark' ? 'ask' : 'mark' };
+  if (field === 'similar') return { ...x, similar: !x.similar };
+  if (field === 'model') return { ...x, model: next(models(c, x.model), x.model, by) };
+  if (field === 'effort') return { ...x, effort: next<string>(EFFORT_LEVELS, x.effort, by) };
+  return x;
+}
+
+export const projectHints = (x: ProjectChoice): string[] => [
+  'You tell the idea, and devloop writes the logic of the product, the rules, the architecture, the design, the protections and the roadmap. You accept each document before the next one starts.',
+  ...(x.small === 'ask' ? ['With a question for each small choice, a whole project can have more than 100 of them.'] : []),
+  ...(x.similar ? ['A part of your idea then leaves this computer: the search words you confirm.'] : []),
+];

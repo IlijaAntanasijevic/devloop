@@ -42,7 +42,7 @@ export function renderStats(s: State): string {
   const top = Object.entries(context).sort(([, a], [, b]) => b.chars - a.chars).slice(0, TOP_COMMANDS);
   const asked = s.answers.length;
   return [
-    `${s.planning ? `Plan of ${s.branch}` : s.branch}: ${PHASE[s.phase]}, ${s.planning ? 'model' : 'profile'} ${s.profile}, $${totalCost(s).toFixed(2)} (estimate at API prices)`,
+    `${s.planning?.documents ? 'Documents of the project' : s.planning ? `Plan of ${s.branch}` : s.branch}: ${PHASE[s.phase]}, ${s.planning ? 'model' : 'profile'} ${s.profile}, $${totalCost(s).toFixed(2)} (estimate at API prices)`,
     ...(s.switched ? [`The implementer switched from ${s.switched.from} to opus after round ${s.switched.round}.`] : []),
     // Counted, to see whether asking everything before the debate works.
     `Questions ${s.planning ? 'before' : 'in'} the debate: ${asked}, postponed ${s.answers.filter((a) => a.postponed).length}.`,

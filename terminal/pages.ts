@@ -89,6 +89,13 @@ w tells devloop that you go away: questions that can wait go on the list instead
 A question: arrows, or its number or letter, pick an answer; enter sends it; page up and page down scroll it.
 a asks the agent back when a question is not clear; it answers and the question stays open. l answers later.
 On the config screen l changes what "answer later" does in this project.
+Long text: enter makes a new line, ctrl+d sends. A list: space turns a line on or off, a all of them, enter goes on.
+
+## A project from zero
+
+New project takes what you know, in any order: your own text, files, or the folder of an old project, of which you choose what is read. devloop says what it understood, and then writes the logic of the product, the rules by area, the architecture, the design, the protections and the roadmap. You accept each document or write what to change, also in an earlier one. Lines that end with [proposal] are the agent's idea; the mark goes away when you accept. At the end docs-critic reads everything and asks about contradictions and gaps.
+The agent that knows your idea has no internet. Another one looks up only the words you confirm.
+Everything is saved after each answer. Continue the project goes on from there.
 
 ## Planning a branch
 
@@ -99,6 +106,7 @@ A plan written earlier is compared with the code before its debate, if something
 
 They are in docs/QUESTIONS.md. For now the recommendation holds, or that part is left out. For access, personal data, payments and deleting data the strictest variant holds, and they need an answer before the merge.
 A question that blocks needs a final answer: without it a plan stays unfinished and a debate pauses.
+A question of the project's documents holds only the branches that rest on it. In the documents a line "Open: Q-3" stands where its answer belongs.
 Answer under Open questions on the first screen, or in the file. If the answer changes what was built, devloop shows what changes and runs a short debate.
 
 ## How a debate runs
@@ -123,7 +131,7 @@ From 90% of the 5-hour limit no new call starts. The debate waits for the reset 
 devloop: this terminal
 devloop debate <plan.md>: straight to the settings for that plan; --help lists the options
 devloop debate --plain <plan.md>: text output, also used in scripts and pipes
-devloop stats [branch]: cost, tokens and time per agent
+devloop stats [branch]: cost, tokens and time per agent; devloop stats project for the documents
 devloop check, devloop verify: the project's quick and full check
 devloop pentest: the pentest agent
 `;
