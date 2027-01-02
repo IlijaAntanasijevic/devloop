@@ -107,6 +107,8 @@ export type State = {
   budgetStepUsd: number;
   // The owner's choice for this run; a state from an older devloop has none.
   showCost?: boolean;
+  // The short debate of a first version: no architecture reviewer, judge, /code-review and /security-review.
+  mvp?: boolean;
   profile: string;
   // The profile's table, fixed at the start; the switch to Opus changes it.
   agents: Profile;
@@ -136,6 +138,9 @@ export type State = {
 // `project` writes the documents of a project from zero, `change` corrects them later, `idea` changes the idea behind them, and `step` is one step on its own, named by `task`; all four have `documents`.
 export type Planning = { job: 'new' | 'compare' | 'late' | 'project' | 'change' | 'idea' | 'step'; task: string; roadmap: string; shared: boolean; done: string[]; open: string[]; kept: string[]; from: number; documents?: DocumentsWork };
 
+// What a first version can do without. `area` and `inEnglish` are for the script, which refuses the minimum.
+export type Postponed = { what: string; why: string; back: string; area: string; inEnglish: string };
+
 // What the owner gave to start from: a file has no `parts`; of a folder the owner chose these, relative to it: a file, or `<folder>/**`.
 export type Source = { path: string; parts?: string[] };
 export type DocumentsWork = {
@@ -153,8 +158,13 @@ export type DocumentsWork = {
   // What the planner wants looked up, while the owner has not answered.
   terms?: string[];
   design?: 'static' | 'clickable' | 'skip';
+  // A first version: what the owner already left for later, and for a change what comes back.
+  mvp?: boolean;
+  later?: Postponed[];
+  back?: string[];
   // A document the owner still reads, so a stop does not lose it.
-  draft?: { step: string; out: unknown };
+  // `chosen`: what waits and what stays is already decided.
+  draft?: { step: string; out: unknown; chosen?: boolean };
   // The files devloop wrote, for the first commit.
   written: string[];
   // The corrections after docs-critic changed nothing, so it does not read again.

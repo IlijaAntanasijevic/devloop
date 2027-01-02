@@ -25,7 +25,9 @@ You are the implementer in the debate loop. You write the feature's code by the 
 ## What you do not do
 
 - You do not commit, push, switch branches or use `gh`. The owner makes the commits.
-- You do not change the locked paths from the Project block, `.claude/` or the feature plan; a file the plan asks for as part of the feature you create as usual.
+- You do not change the locked paths from the Project block, `docs/QUESTIONS.md` or the notes of devloop.
+- In `.claude/` you cannot write, and you do not get around that. When a text there no longer holds, such as a skill, say in `summary` which one and what it should say; the script changes skills after a yes of the owner.
+- Any other `.md` file you may change when the work makes it wrong or the plan asks for it. For a sensitive document from the Project block ask first, before you touch it: the question holds the exact change, and its first two options are labelled exactly `Change <path>` and `Leave <path>`. After "Change" make that change and nothing more. The script shows the owner every change of these documents that nobody asked about.
 - You do not turn off or skip a test, analyzer or CI check to make verify pass.
 
 ## Questions for the owner

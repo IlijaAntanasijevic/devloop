@@ -1,6 +1,6 @@
 # devloop: implementation plan
 
-Status on 2027-01-02: phases 0 and 1 are done. Phase 2 is built and tried on one real branch. Phase 3 is built and tried in a throwaway project; the two real branches from its "Done when" are still to come. Phase 4 is built and tried in two throwaway projects: 4a, the documents, and 4b, from the setup to the first branch and "Change the idea". Phase 5 is built and tried in two throwaway projects. Nothing from phase 6 on is built yet.
+Status on 2027-01-02: phases 0 and 1 are done. Phase 2 is built and tried on one real branch. Phase 3 is built and tried in a throwaway project; the two real branches from its "Done when" are still to come. Phase 4 is built and tried in two throwaway projects: 4a, the documents, and 4b, from the setup to the first branch and "Change the idea". Phase 5 is built and tried in two throwaway projects. Phase 6 is built and tried in throwaway projects and on a copy of finished Coordino branches. Nothing from phase 7 on is built yet.
 
 **The idea.** devloop is a standalone terminal tool, plus a Claude Code plugin, that takes a project from an idea to reviewed code:
 
@@ -176,7 +176,6 @@ Measured on 22 sessions with the Coordino branch plan skill and on 15 debates, r
 
 | Question | Phase | My proposal |
 |---|---|---|
-| Which steps does the MVP debate skip? | 6 | Architecture reviewer and judge. Two rounds instead of three. |
 | Which project is the first real trial? | 7 | A small new one, not Coordino |
 | License and npm name | 8 | The npm name `devloop` is taken, so a scoped name such as `@owner/devloop` |
 
@@ -266,6 +265,31 @@ Measured on 22 sessions with the Coordino branch plan skill and on 15 debates, r
 | Ordinary sessions | Only `/devloop:plan` and `/devloop:start` read the notes |
 | Form | One file per note |
 | Editing | The Memory screen, and `devloop memory` with `add`, `edit` and `remove` |
+
+### 3.9 Your answers on MVP mode and review points, 2027-01-02
+
+| Topic | Decision |
+|---|---|
+| What the MVP debate skips | The architecture reviewer, the judge, `/code-review` and `/security-review`. At most 2 rounds instead of 3. The implementer, verify, the critic and the security reviewer stay. |
+| A security finding the implementer rejects | The same reviewer looks again in the next round. What still blocks after round 2 is your decision. |
+| Where MVP is set | In the project config, from a question in the business step. A line in the settings changes it for one debate. |
+| A branch with sign-in, payments, personal data or migrations | The full debate is suggested, and you choose. |
+| How you postpone | One list per step, before you read its document. Each item has its reason and what brings it back, and is on, so it waits, until you turn it off. |
+| How the minimum is protected | Each item names the area it touches, and the script also checks its words. Anything in the minimum is refused, even when it is harmless. |
+| How an item comes back | "Change the idea" first offers what waits. |
+| Going on from a finished MVP | For the project: "Go on from the MVP" brings back items, and asks whether the next debates are full. For a branch that is not merged: only the skipped steps run. |
+| MVP code that is merged | A new branch in the roadmap goes over the files of those branches, with a plan and a full debate. Its reviewers see only what it changes, so it is not equal to a full review. |
+| How another session or computer knows | A line in the branch plan, in git, next to `Planned on`. It goes away when the skipped steps are done. |
+| Reading guide | Made by the script, without tokens. |
+| Paths of the topics | A general list in the config that a project can change. |
+| Planned points | The planner proposes at most one per phase, as a line in the roadmap. |
+| Who looks | Always one person. The choice between one person and the team is dropped. |
+| `.md` files | An agent may change all of them, and asks first about the sensitive ones: rules, `BUSINESS.md`, protections, decision records, plans, the roadmap, `CLAUDE.md` and `.claude/`. A change without a question is shown, and you keep it or put the old text back. The notes of the memory stay closed to agents. |
+| Where the points appear | On a copy of 18 finished Coordino branches they appear on 9. You saw the list and said that they stay like that. |
+
+Four starting values were my proposals, and you did not answer them one by one before the work: a topic is announced once until the code grows, 3000 lines since the last look, 5 rejected findings in one branch, and the notice comes at the end of a debate, before the commit, with a sound. The list of 9 branches you accepted was made with them. The numbers and the topics are in the config.
+
+**Measured before the work**, on 18 finished Coordino debates, read only: the fixes came from `/code-review` (95), the architecture reviewer (56), the security reviewer (37) and `/security-review` (1). The judge upheld 2 blocking findings, both about security. So the MVP debate gives up real fixes for speed, and that is why the skipped steps can run later.
 
 ## 4. How it fits together
 
@@ -617,7 +641,7 @@ Not tried live yet:
 - the notes in the pentest, in `/devloop:plan` and in `/devloop:start`
 - whether notes help or get in the way after weeks of real work
 
-### Phase 6: MVP mode and human review points
+### Phase 6: MVP mode and human review points (built and tried)
 
 **MVP mode**
 
@@ -633,6 +657,44 @@ Not tried live yet:
 - You mark it as reviewed, and counting starts again.
 
 **Done when:** an MVP run is clearly shorter than a full one and the minimum is still there. On a finished Coordino branch, read from a copy, the review points appear where you would have wanted them.
+
+**Built:** everything above, by the answers in section 3.9, and two things you added during the work: going on from a finished MVP, and the rule about `.md` files.
+
+- The steps of the short debate are fixed in the code and not in the config, so verify, the critic and the security reviewer cannot be turned off. A short debate never ends with a red verify.
+- "Finish the review" also works without the saved debate, from the line in the plan. Then it runs verify first.
+- A branch that goes over merged MVP code always has the full debate, also while the project is an MVP.
+- "Hard to undo" means that data is lost: a table, a column or rows. An index or a constraint can be made again. A column that gets a smaller type is not noticed.
+- The review points count only code from devloop debates, on this computer. What was written elsewhere is not in them.
+- An agent cannot write in `.claude/`, because Claude Code protects that folder, also with a rule that allows it. So the skills change only through devloop itself, after you have read the edits.
+
+**The trial**, on 2027-01-02, in throwaway projects and a throwaway home folder. A script answered as the owner.
+
+| Step | Calls of agents | Time | Cost |
+|---|---|---|---|
+| A small branch, short debate | 7 | 58 s | $0.48 |
+| The same plan, full debate | 11 | 128 s | $0.81 |
+| "Finish the review" on the first one | 5 | 65 s | $0.29 |
+| An MVP from the idea to the roadmap, with the first reading of `docs-critic`, planned with Opus | 22 | 17 min | $5.12 |
+| The step of the rules again after a fix, up to its list, and two checks of `.claude/` | 3 | | $0.40 |
+| Together | | | about $7.10 |
+
+- **The short debate took 55% less time and cost 41% less.** Both versions of the branch are almost the same code, with no findings of the reviewers. One small branch says nothing about how much the skipped steps would find in a large one; the measurement in section 3.9 does.
+- **The minimum stayed.** The idea said that sign-in, permissions and tests should wait and that nobody has to check the code. The planner named that as a contradiction in its first answer, and the documents have sign-in with keys, separate data, tests in every branch and a review by another agent. Nothing from the minimum was proposed, so the refusal by the script was seen only in the tests.
+- What was turned off in the list (reviews of neighbours) got its rules and branches. What stayed on is in "Not now".
+- **The `.md` rule.** A rule file contradicted the plan. The implementer asked with the exact change before it touched the file, and then changed that one line. It changed the guide without a question.
+- **The review points** on a copy of 18 finished Coordino branches appear on 9, and you accepted the list. The first run showed three wrong rules: a domain folder `Sessions` used up the first change of sign-in, a dropped index counted as hard to undo, and a long guide named the files of one topic only.
+
+The trial showed two more gaps, both fixed: what the owner had named for later was proposed only with the roadmap, where keeping one item costs the most, and it now comes up with the rules; and an empty line was left in a plan when the line about the short debate went away.
+
+Not tried live yet:
+
+- "Go on from the MVP": items that come back, and the branch over merged code
+- a security finding that the implementer rejects in a short debate, and the decision after round 2
+- a sensitive document changed without a question
+- a planned line `Review after` from a live planner; in the trial it wrote none, after an idea that said nobody checks the code
+- the new screens with a real keyboard, and the sound
+- an MVP in `/devloop:start`
+- a project with screens, so nothing was postponed from a design
 
 ### Phase 7: documentation and a real trial
 
@@ -660,7 +722,7 @@ Not tried live yet:
 | 3 Branch plans (built) | Large | The questions before the debate miss what the debate then asks |
 | 4 From zero | Large | Too many questions tire you out |
 | 5 Memory (built) | Medium | Too many or wrong notes |
-| 6 MVP and review points | Medium | Notices at the wrong moment |
+| 6 MVP and review points (built) | Medium | Notices at the wrong moment |
 | 7 Docs and trial | Medium | The trial finds real problems, which is its purpose |
 | 8 Windows and release | Medium | Terms of use, Windows shell |
 

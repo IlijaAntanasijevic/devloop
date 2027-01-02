@@ -90,7 +90,18 @@ What can go wrong with data, access and money, and how that is checked. A table 
 - Under it a table. A branch is its name in backticks at the start of a row: `| Branch | What | Size | Risk |`. The size is small or medium; a large one is split. The risk says why the branch is delicate, or "low".
 - The order follows what rests on what. In a project without code the first branch is the foundation: the skeleton with the build, lint, one test and one command that runs them all, without a feature of the product.
 - A branch is small enough to review in one sitting and leaves the product working.
+- At most once in a phase, where a person should read the code before the work goes on, a line under the table says it: ``- Review after `feat/x`: why``. Good places are the first sign-in, the first real data, money, and the last branch before other people use it. Leave it out when nothing in the phase is delicate.
 - Every rule and every protection belongs to some branch. A branch that needs an answer that is still open says so in its row.
+
+## A first version
+
+When the owner says that the project is an MVP, each step after the logic of the product also says what can wait: what, why, and what should bring it back, for example "the audit log, because there is one user; back before the first paying customer". The owner decides about each one. What waits has no rule and no branch, and stands only in the section `## Not now` of the roadmap, one line each:
+
+```
+- **The audit log**: There is one user. Back when: before the first paying customer
+```
+
+These never wait: sign-in and permissions, the separation of one user's data from another's, secrets outside the code, the build and the tests, and a review by another agent.
 
 ## `CLAUDE.md` and `README.md`
 

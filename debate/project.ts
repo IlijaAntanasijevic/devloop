@@ -10,7 +10,7 @@ import { mergeConfig } from '../init/init.mjs';
 import { PROJECT_NOTES, listNotes, openMemory } from '../plan/memory.ts';
 import { PROJECT, addQuestion, closeQuestion, nowText, openQuestions, planWaits } from '../plan/questions.ts';
 import type { OpenQuestion } from '../plan/questions.ts';
-import { parseRoadmap } from '../plan/roadmap.ts';
+import { goesOver, notNow, parseRoadmap } from '../plan/roadmap.ts';
 import type { RoadmapPhase } from '../plan/roadmap.ts';
 import type { Effort } from './args.ts';
 import { keepAwake } from './awake.ts';
@@ -20,6 +20,7 @@ import type { Listener } from './events.ts';
 import { limitsFromText, readLimits } from './limits.ts';
 import { newState } from './loop.ts';
 import { NEW_NOTES, notesBlock, projectText } from './prompts.ts';
+import { guardSensitive, readSensitive, sensitiveDocuments } from './sensitive.ts';
 import { skillText } from './skills.ts';
 import { AgentError } from './types.ts';
 import type { Deps, Limits, Profile, State, Way } from './types.ts';
@@ -30,6 +31,7 @@ export const git = async (root: string, ...args: string[]) => (await sh('git', a
 export const works = (root: string, ...args: string[]) => git(root, ...args).then(() => true, () => false);
 
 export const BUSINESS = 'docs/BUSINESS.md';
+export const SECURITY = 'docs/SECURITY.md';
 // Written in the last step of a project from zero.
 export const START_FILES = ['CLAUDE.md', 'README.md'];
 // The skills in the map that live in the project itself.
@@ -131,17 +133,20 @@ export async function openProject(): Promise<Project> {
   return { root, cfg, branch, dir, problem, saved, open, changing, missing, unfinished: await unfinishedPlans(root, cfg, open), roadmap: roadmapOf({ root, cfg }), git: true, documents };
 }
 
-export const projectOf = (p: Pick<Project, 'cfg'>, pluginRoot: string) => projectText(p.cfg, `node "${join(pluginRoot, 'bin/devloop.mjs')}"`);
+export const projectOf = (p: Pick<Project, 'root' | 'cfg'>, pluginRoot: string) => projectText(p.cfg, `node "${join(pluginRoot, 'bin/devloop.mjs')}"`, sensitiveDocuments(p.cfg), notNow(readRoadmap(p.root, p.cfg)).length > 0);
 
 export function unknownProfile(cfg: Project['cfg'], name: string): string | null {
   const known = Object.keys(cfg.debate.profiles);
   return known.includes(name) ? null : `Unknown profile "${name}"; use one of: ${known.join(', ')}.`;
 }
 
-export function freshState(p: Project, pluginRoot: string, planText: string, planPath: string, profile: string): State {
+// A branch that goes over the code of short debates is never short itself.
+export const isShortByDefault = (p: Pick<Project, 'root' | 'cfg' | 'branch'>): boolean => p.cfg.mvp && !goesOver(readRoadmap(p.root, p.cfg), p.branch).length;
+
+export function freshState(p: Project, pluginRoot: string, planText: string, planPath: string, profile: string, mvp = isShortByDefault(p)): State {
   const { maxRounds, budgetStepUsd } = p.cfg.debate;
   const profiles: Record<string, Profile> = p.cfg.debate.profiles;
-  return { ...newState(planText, p.branch, { project: projectOf(p, pluginRoot), maxRounds, budgetStepUsd, profile, agents: profiles[profile] }), planPath };
+  return { ...newState(planText, p.branch, { project: projectOf(p, pluginRoot), mvp, maxRounds, budgetStepUsd, profile, agents: profiles[profile] }), planPath };
 }
 
 // The notes for a session that devloop starts without a run, like the pentest.
@@ -199,6 +204,9 @@ export async function withDeps<T>(p: Project, state: State, o: RunOptions, ui: U
       const mark = notes && createHash('sha1').update(notes).digest('hex');
       const s = Object.values(state.sessions).find((x) => x.id === req.sessionId);
       // A slash command works only at the start of the prompt.
+      // Only these can write files. /code-review has the shell for git alone, but it is looked at too.
+      const writes = (req.agent === 'implementer' && !req.readOnly) || req.agent === 'command';
+      const documents = writes ? await readSensitive({ root, cfg }) : undefined;
       const changed = req.resume && (s?.notes ?? '') !== mark && !req.prompt.startsWith('/');
       try {
         const reply = await callAgent({ ...req, notes, prompt: changed ? [NEW_NOTES, notes || 'There are no notes now.', req.prompt].join('\n\n') : req.prompt });
@@ -211,6 +219,7 @@ export async function withDeps<T>(p: Project, state: State, o: RunOptions, ui: U
         throw e;
       } finally {
         await guardNotes();
+        if (documents && !calls.signal.aborted) await guardSensitive({ root, cfg }, state, documents, ui.ask);
       }
     },
     limits: () => limits,

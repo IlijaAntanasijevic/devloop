@@ -35,6 +35,15 @@ export async function branchBase(root: string, mainBranch: string): Promise<stri
 export const workingDiff = (root: string, base: string, exclude: string[]) =>
   withTempIndex(root, (git) => git('diff', '--cached', base, '--', '.', ...exclude.map((p) => `:(exclude,glob)${p}`)));
 
+export type Changed = { path: string; lines: number };
+// Added and removed lines by file. A moved file has its new path; a binary one counts as no lines.
+export const changedCounts = (root: string, base: string, exclude: string[]): Promise<Changed[]> =>
+  withTempIndex(root, async (git) =>
+    (await git('-c', 'core.quotePath=false', 'diff', '--cached', '--numstat', base, '--', '.', ...exclude.map((p) => `:(exclude,glob)${p}`))).split('\n').filter(Boolean).map((l) => {
+      const [added, removed, path] = l.split('\t');
+      return { path: path.replace(/\{.* => (.*)\}/, '$1').replace(/^.* => /, '').replaceAll('//', '/'), lines: (Number(added) || 0) + (Number(removed) || 0) };
+    }));
+
 // Every changed path, generated ones included: skills are picked by path.
 export const changedPaths = (root: string, base: string) =>
   withTempIndex(root, async (git) => (await git('diff', '--cached', '--name-only', base)).split('\n').filter(Boolean));

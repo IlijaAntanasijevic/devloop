@@ -68,7 +68,7 @@ const folder = () => realpathSync(mkdtempSync(join(tmpdir(), 'zero-')));
 const choice = { small: 'mark' as const, similar: false, ...agent };
 const LANGUAGES: Reply[] = ['English', 'English'];
 // Make the repo, write text, that is all, the static page, no browser, commit.
-const ASKS = ['y', 'w', 'n', 's', 'n', 'y'];
+const ASKS = ['y', 'w', 'n', 'n', 's', 'n', 'y'];
 const start = async (dir: string, who: Who = {}, x: typeof choice | null = choice) => {
   const f = full({ asks: [...ASKS], replies: [...LANGUAGES], ...who });
   const result = await startProject(await project(dir), x, o, f.ui);
@@ -148,13 +148,13 @@ describe('from an empty folder to a roadmap', () => {
   it('the design can be skipped or a clickable prototype; the page can never load or send anything', async () => {
     begun();
     const skipped = folder();
-    await start(skipped, { asks: ['y', 'w', 'n', 'n', 'y'] });
+    await start(skipped, { asks: ['y', 'w', 'n', 'n', 'n', 'y'] });
     expect(keys()).not.toContain(T.design);
     expect(existsSync(join(skipped, 'docs/DESIGN.md'))).toBe(false);
 
     begun({ [T.design]: { ...doc({ files: { 'docs/DESIGN.md': 'd' } }), page: { ...page, script: 'go()' } } });
     const dir = folder();
-    await start(dir, { asks: ['y', 'w', 'n', 'c', 'n', 'y'] });
+    await start(dir, { asks: ['y', 'w', 'n', 'n', 'c', 'n', 'y'] });
     const html = read(dir, 'docs/design.html');
     expect(html.indexOf('Content-Security-Policy')).toBeLessThan(html.indexOf('go()'));
     expect(html).toMatch(/default-src 'none'.*script-src 'unsafe-inline'/);
@@ -193,7 +193,7 @@ describe('what the owner starts from', () => {
     write(join(notes, '..'), 'my notes.md', 'hello');
     const dir = folder();
     // Dropped on the window: a path with a backslash before the space.
-    const { lists } = await start(dir, { asks: ['y', 'f', 'f', 'n', 'f', 'n', 's', 'n', 'y'], replies: [...LANGUAGES, old, notes.replace(' ', '\\ '), notes], picks: [[1]], texts: [] });
+    const { lists } = await start(dir, { asks: ['y', 'f', 'f', 'n', 'f', 'n', 'n', 's', 'n', 'y'], replies: [...LANGUAGES, old, notes.replace(' ', '\\ '), notes], picks: [[1]], texts: [] });
     expect(lists[0]).toEqual([`What to read in ${old}`, 'docs/**', 'src/**']);
     // Only a listed part may be searched, so the agent is told to start there.
     expect(agents.calls[0].req.prompt).toContain('`<folder>/src` for `src/**`');
@@ -204,7 +204,7 @@ describe('what the owner starts from', () => {
 
     agents.calls = [];
     const other = folder();
-    await start(other, { asks: ['y', 'f', 'y', 'n', 's', 'n', 'y'], replies: [...LANGUAGES, notes], texts: [] });
+    await start(other, { asks: ['y', 'f', 'y', 'n', 'n', 's', 'n', 'y'], replies: [...LANGUAGES, notes], texts: [] });
     expect(agents.calls[0].req.sources).toEqual([{ path: 'docs/input/my notes.md' }]);
     expect(git(other, 'show', '--name-only', '--format=', 'HEAD').stdout).toContain('docs/input/my notes.md');
   });
@@ -214,7 +214,7 @@ describe('what the owner starts from', () => {
     const dir = tempRepo('code-');
     write(dir, 'src/a.ts', 'export {};');
     commit(dir, 'feat(app): start');
-    const { lists, result } = await start(dir, { asks: ['w', 'n', 's', 'n'], picks: [[2]] });
+    const { lists, result } = await start(dir, { asks: ['w', 'n', 'n', 's', 'n'], picks: [[2]] });
     expect(lists[0]).toEqual([`What to read in ${dir}`, '*', '.claude/**', 'src/**']);
     expect(agents.calls[0].req.sources).toEqual([{ path: dir, parts: ['src/**'] }]);
     expect(prompts(T.roadmap)[0]).toContain('Its file is `ROADMAP.md`.');
@@ -317,7 +317,7 @@ describe('questions the documents leave open', () => {
   it('one that can wait is in the plan of the branch that rests on it', async () => {
     begun(asks(waits('Limit?'), ['feat/booking-list']));
     const dir = folder();
-    await start(dir, { replies: [...later], asks: ['y', 'w', 'n', 'r', 's', 'n', 'y'] });
+    await start(dir, { replies: [...later], asks: ['y', 'w', 'n', 'n', 'r', 's', 'n', 'y'] });
     const p = await project(dir);
     await newPlan(p, job(p, 'feat/booking-list'), o, owner({ asks: ['n'] }).ui);
     expect(read(dir, 'docs/plans/feat/booking-list.md')).toContain('- Q-1 Limit? Open, for now: A (by the recommendation) (docs/QUESTIONS.md)');
@@ -334,7 +334,7 @@ describe('questions the documents leave open', () => {
   const withOpen = async (extra: Record<string, unknown> = {}) => {
     begun({ ...asks(waits('Limit?'), ['feat/booking-list']), ...extra });
     const dir = folder();
-    await start(dir, { replies: [...later], asks: ['y', 'w', 'n', 'r', 's', 'n', 'y'] });
+    await start(dir, { replies: [...later], asks: ['y', 'w', 'n', 'n', 'r', 's', 'n', 'y'] });
     return dir;
   };
 
@@ -370,7 +370,7 @@ describe('questions the documents leave open', () => {
   it('waits until the documents are finished', async () => {
     begun(asks(waits('Limit?'), ['feat/booking-list']));
     const dir = folder();
-    await start(dir, { replies: [...later], asks: ['y', 'w', 'n', 'r'], confirms: [true, null] });
+    await start(dir, { replies: [...later], asks: ['y', 'w', 'n', 'n', 'r'], confirms: [true, null] });
     const result = await answerInDocuments(await project(dir), 'Q-1', o, full().ui);
     expect(result).toMatchObject({ code: 1, text: expect.stringContaining('Continue the project first') });
   });

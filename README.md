@@ -95,6 +95,7 @@ After the installation, in a Claude session of the project: `/devloop:init`.
 `devloop` takes over the window and gives it back on exit, also after an error.
 
 - **First screen**: resume the saved debate or start a new one, a new or unfinished plan, a new or unfinished project, open questions, a change of the idea, last report, memory, config, setup, help. Project skills and start files are there while the project has none. If a debate cannot start in this project, it says why; planning also works on the main branch, and a new project also in a folder without git.
+- **Code to look at**: the code you should read yourself, when there is some ([below](#when-to-look-at-the-code-yourself)).
 - **Settings**, before every run: the plan (every markdown file with the plan's sections is offered), profile, model and effort per agent, whether the cost is shown and its step, keep-awake and what happens with your questions while you are away. The last choice is kept in `<debate.dir>/setup.json`; command line options win over it.
 - **Run**: the phases, what every agent does now, finished steps, usage limits and, if you turned it on, the cost. `p` finishes the current step, saves and stops; `v` shows everything the agent does; `w` says that you go away; `m` remembers a rule while the agents go on; `?` is the help. `ctrl+c` stops at once, and the interrupted step is repeated after a resume.
 - **Questions**: an arrow, number or letter picks an answer and enter sends it. Nothing is picked in advance. `o` is your own answer, `a` asks the agent back and `l` answers later. In a long text enter makes a new line and `ctrl+d` sends it; in a list space turns a line on or off.
@@ -147,6 +148,17 @@ After each debate in the first phase of the roadmap devloop offers to compare th
 
 For built code that the change touches devloop asks whether its branch is merged. A merged one gets a new branch in the roadmap. One that is not merged gets a short debate, and you have to be on it. A change you stop is kept as **Continue the change**.
 
+### A first version (MVP)
+
+A new project asks whether it is an MVP. If it is, two things change:
+
+- **What can wait.** Before you read the rules, the architecture, the design, the protections and the roadmap, you get a list of what that step can leave out for now, with the reason and what should bring it back. What you leave on goes into the section `Not now` of the roadmap and is not built. What you turn off stays in the product.
+- **Shorter debates.** The implementer, verify, the critic and the security reviewer, at most 2 rounds. The architecture reviewer, the judge, `/code-review` and `/security-review` are left out. When the implementer rejects a security finding, the same reviewer looks again, and after the second round you decide. The settings before a debate change this for that one debate, and for sign-in, payments, personal data and migrations they suggest the full one.
+
+Some things can never wait, and the code of devloop checks it: sign-in and permissions, the separation of one user's data from another's, secrets outside the code, the build and the tests, and a review by another agent.
+
+**Going on from it.** "Finish the review" runs the skipped steps on a branch that is not merged. "Go on from the MVP" brings back what waited, puts a branch into the roadmap that goes over the merged code with a full debate, and makes the next debates full. The reviewers of that branch see what it changes, so it is not the same as a full debate at the time the code was written. The plan of every such branch has the line `Short debate: ...`, in git, so this also works in a new session and on another computer.
+
 ## How a branch is planned
 
 1. **Roadmap.** `ROADMAP.md` (`docs.roadmap`) is read by its form: a `## ` heading is a phase, and a branch is its name in backticks at the start of a table row or a list item. "New plan" offers the first branch without a plan, or a task you describe.
@@ -186,6 +198,22 @@ Planning uses Opus with high effort in every profile (`plan.model`, `plan.effort
 - **Keep-awake.** The computer does not go to sleep during a debate (macOS and Windows; not with a closed lid).
 - **`origin/HEAD` is needed**, because `/security-review` compares with it. If it is missing, the debate does not start and prints the command that sets it.
 
+## When to look at the code yourself
+
+After a finished debate devloop says when a person should read the code, at the end and under "Code to look at". The work does not wait for it. The reasons:
+
+- the first change of sign-in, payments, the data model, the public API or deployment;
+- 3000 lines of code since your last look, without tests and documents (`review.lines`);
+- 5 rejected findings in one branch (`review.rejected`);
+- a migration that is hard to undo;
+- a place the roadmap planned: ``- Review after `feat/x`: why``.
+
+The guide lists the files in the order to read them, what to watch for and about how long it takes. It is made from the diff, without an agent. `r` on its page says that you have looked, and the counting starts again. It is kept in `<debate.dir>`, so on this computer only, and code written outside devloop is not counted.
+
+## Documents the agents may change
+
+An agent may change any `.md` file of the project when the work needs it, and you see it in the diff. These it asks about first: the logic of the product, the rules, the decision records, the protections, the plans, the roadmap and every `CLAUDE.md`. When one of them changes without a question, devloop shows the difference, and you keep it or put the old text back. In `.claude/` Claude Code lets no agent write, so devloop itself changes the skills there, after you have read the edits: when it compares them with the code after a debate, and in "Change the idea". The notes of the memory and `docs/QUESTIONS.md` are never theirs, and `docs.locked` stays locked.
+
 ## Memory
 
 You say a rule once, and every agent follows it. A note is one short rule in a file of its own, with the reason, the date and who worded it.
@@ -208,6 +236,7 @@ Every field is optional. Process values have defaults; project values have none 
 | Field | Default | Meaning |
 |---|---|---|
 | `mainBranch` | `main` | The main branch: no commits and pushes to it. The diff is against it, local or on origin, whichever is newer |
+| `mvp` | `false` | A first version: the debates are short unless the settings say otherwise. A new project asks for it |
 | `verify` | none | The command for the build, lint and tests; the debate does not start without it |
 | `check` | none | A quick command for the implementer while it works; without it, `verify` |
 | `docs.rules` | none | Files with the project's rules; without them the agents rely on `CLAUDE.md` |
@@ -229,6 +258,8 @@ Every field is optional. Process values have defaults; project values have none 
 | `debate.keepAwake` | `true` | Keep the computer awake during a debate |
 | `debate.dir` | `.debate` | The folder for the state and the report; goes into `.gitignore` |
 | `debate.diffExclude` | lock files and generated EF Core and TanStack Router files | Globs of generated files left out of the diff the agents get; your list replaces the default one |
+| `review.lines`, `review.rejected` | `3000`, `5` | When devloop asks you to look at the code: lines since the last look, and rejected findings in one branch |
+| `review.topics` | sign-in, payments, the data model, the public API, deployment | `{ "payments": "<regex>" }`: the paths of each topic, without regard to case; an empty one turns the topic off, and a new name adds a topic |
 | `git.commitTypes`, `git.branch` | 10 Conventional Commits types; `feat\|fix\|chore/<area>-<description>` | The form of a commit message and a branch name. `[]` and `""` turn the check off, for a project with its own form |
 | `git.hooksPath` | `.githooks` | The only allowed value for `core.hooksPath` |
 | `pentest.hosts`, `pentest.suffixes` | localhost, 127.0.0.1, [::1]; `.localhost` | Allowed pentest targets; never production |

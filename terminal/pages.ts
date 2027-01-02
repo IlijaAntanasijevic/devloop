@@ -84,6 +84,20 @@ Everything is saved after each answer. Continue the project goes on from there.
 
 Change the idea takes your words about what should be different. You first read what the change touches, then the exact edits of every document, plan, skill and start file, and docs-critic reads everything once more. For a merged branch the change becomes a new branch in the roadmap; in the branch you are on, if it is not merged, a short debate changes the code.
 
+## A first version (MVP)
+
+A new project asks whether it is an MVP. Then each step first shows what can wait, one line each with the reason and what should bring it back. What stays on is not built and goes into the section "Not now" of the roadmap; what you turn off stays in the product. Sign-in and permissions, separate data, secrets, the build and tests, and a review by another agent can never wait.
+Its debates are shorter: the implementer, verify, the critic and the security reviewer, at most 2 rounds. "MVP" in the settings before a debate changes it for that one.
+Finish the review, on a branch that is not merged, runs the steps the short debate left out. Go on from the MVP brings back what waited, puts a branch into the roadmap that goes over merged code, and makes the next debates full. Both work on another computer too, because the plan of a branch says that its debate was short.
+
+## Code to look at
+
+After a debate devloop says when you should read the code yourself: the first change of sign-in, payments, the data model, the public API or deployment, a lot of code since your last look, many rejected findings, a migration that is hard to undo, or a place the roadmap planned. Nothing waits for it. The guide says what to read first and what to watch for. r on that page means that you have looked, and the counting starts again.
+
+## Documents an agent asks about
+
+An agent may change any .md file when the work needs it. For the logic of the product, the rules, the decisions, the protections, plans, the roadmap and CLAUDE.md it asks first. The skills in .claude/ are changed by devloop itself, after you have read the edits. If one changes without a question, devloop shows you the difference and you keep it or put the old text back.
+
 ## Skills of the project
 
 They are written before the code. After each debate in the first phase of the roadmap devloop offers to compare them with it, and then to test them, with the number of runs. Nothing of that happens without your yes.

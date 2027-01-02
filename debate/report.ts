@@ -69,6 +69,7 @@ export function renderReport(s: State, open: OpenQuestion[] = []): string {
     '## Debate report',
     `Branch \`${s.branch}\` · outcome: **${PHASE[s.phase]}**${s.stopReason ? ` (${s.stopReason})` : ''} · profile: ${s.profile}${s.showCost ? ` · estimated cost: ${costText(s)}` : ''}`,
     ...(s.switched ? [`The implementer switched from ${s.switched.from} to opus after critic round ${s.switched.round}, because blocking findings were left.`] : []),
+    ...(s.mvp ? ['Short debate of an MVP: without the architecture reviewer, the judge, `/code-review` and `/security-review`. "Finish the review" on the first screen of devloop runs them.'] : []),
     ...(open.length ? ['### Open questions', ...openText(open)] : []),
     ...s.rounds.map((r) => round(r, s.showCost)),
     '### Owner decisions in the terminal',

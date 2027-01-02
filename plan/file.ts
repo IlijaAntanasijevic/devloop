@@ -7,6 +7,22 @@ const DECISIONS = '## Decisions';
 
 export const plannedOn = (text: string) => /^Planned on: ([0-9a-f]{7,40})\s*$/m.exec(text)?.[1];
 
+// Under the commit, in git: this branch had the short debate, so a later session knows what its code has not been through.
+const SHORT = 'Short debate: without the architecture reviewer, the judge, /code-review and /security-review';
+export const isShort = (text: string) => text.split('\n').includes(SHORT);
+export function markShort(text: string, on: boolean): string {
+  if (on === isShort(text)) return text;
+  const lines = text.split('\n');
+  // With the empty line that came in with it.
+  if (!on) return lines.filter((l, i) => l !== SHORT && !(!l && lines[i - 1] === SHORT && !lines[i - 2])).join('\n');
+  const commit = lines.findIndex((l) => /^Planned on: /.test(l));
+  const title = lines.findIndex((l) => /^# /.test(l));
+  if (commit >= 0) lines.splice(commit + 1, 0, SHORT);
+  else if (title >= 0) lines.splice(title + 1, 0, '', SHORT);
+  else lines.unshift(SHORT, '');
+  return lines.join('\n');
+}
+
 const parts = (text: string) => text.split(/^(?=## )/m);
 const isDecisions = (part: string) => /^## Decisions\s*$/m.test(part.split('\n')[0]);
 

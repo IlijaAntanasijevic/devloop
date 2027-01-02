@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { EFFORT_LEVELS } from '../debate/args.ts';
 import type { Effort } from '../debate/args.ts';
 import { totalCost } from '../debate/loop.ts';
-import { freshState } from '../debate/project.ts';
+import { freshState, isShortByDefault } from '../debate/project.ts';
 import type { Project } from '../debate/project.ts';
 import { riskyTopics } from '../debate/profile.ts';
 import { PHASE } from '../debate/types.ts';
@@ -17,11 +17,13 @@ import { concerns, planWaits } from '../plan/questions.ts';
 export type Plan = { path: string; text: string };
 export type Flags = { profile?: string; effort?: Effort; securityEffort?: Effort };
 export type Context = { project: Project; plans: Plan[]; flags: Flags };
-export type Choice = { resume: boolean; plan: string; profile: string; agents: Profile; budgetStepUsd: number; showCost: boolean; keepAwake: boolean; away: Way | '' };
+export type Choice = { resume: boolean; plan: string; profile: string; agents: Profile; budgetStepUsd: number; showCost: boolean; keepAwake: boolean; away: Way | ''; mvp: boolean };
 
 const AGENTS = ['implementer', 'critic', 'reviewer-security', 'reviewer-arch', 'judge', 'command'] as const;
 type Agent = (typeof AGENTS)[number];
-export type Field = 'debate' | 'plan' | 'profile' | `${Agent}.model` | `${Agent}.effort` | 'cost' | 'budget' | 'awake' | 'away' | 'start';
+// The ones a short debate does not call.
+const FULL_ONLY: Agent[] = ['reviewer-arch', 'judge', 'command'];
+export type Field = 'debate' | 'plan' | 'mvp' | 'profile' | `${Agent}.model` | `${Agent}.effort` | 'cost' | 'budget' | 'awake' | 'away' | 'start';
 export type Line<F extends string = Field> = { label: string; fields: { field: F; value: string; fixed?: boolean }[] };
 
 const AWAY: (Way | '')[] = ['', 'recommendation', 'leave-out'];
@@ -37,12 +39,12 @@ export const resumable = (p: Project) => (p.saved && p.saved.phase !== 'stopped'
 export const savedText = (s: State, showCost: boolean) => `${PHASE[s.phase]}, round ${s.round}${showCost ? `, $${totalCost(s).toFixed(2)}` : ''}`;
 
 // The last choice in this project, next to the debates and out of git. A plan belongs to its branch.
-type Remembered = Omit<Choice, 'resume' | 'agents' | 'away'> & { branch: string; agents?: Profile };
+type Remembered = Omit<Choice, 'resume' | 'agents' | 'away' | 'mvp'> & { branch: string; agents?: Profile };
 const memoryPath = (p: Project) => join(p.root, p.cfg.debate.dir, 'setup.json');
 
 export function remember(c: Context, x: Choice) {
-  // Being away counts for one run only.
-  const { resume: _, away: __, agents, ...rest } = x;
+  // Being away and the length of the debate count for one run only.
+  const { resume: _, away: __, mvp: ___, agents, ...rest } = x;
   // The table is kept only if the owner changed it, so a profile changed in the config still counts.
   const own: Remembered = { ...rest, branch: c.project.branch, ...(same(agents, profilesOf(c)[x.profile]) ? {} : { agents }) };
   mkdirSync(join(c.project.root, c.project.cfg.debate.dir), { recursive: true });
@@ -74,6 +76,7 @@ export function firstChoice(c: Context, resume = resumable(c.project) !== undefi
     showCost: last.showCost ?? cfg.debate.showCost,
     keepAwake: last.keepAwake ?? cfg.debate.keepAwake,
     away: '',
+    mvp: resume && saved ? !!saved.mvp : isShortByDefault(c.project),
   };
   if (!resume || !saved) return choice;
   const base = saved.profile.replace(CHANGED, '');
@@ -100,8 +103,9 @@ export function lines(c: Context, x: Choice): Line[] {
   return [
     ...(saved ? [{ label: 'debate', fields: [{ field: 'debate' as const, value: x.resume ? `resume: ${savedText(saved, x.showCost)}` : 'new, replaces the saved one' }] }] : []),
     { label: 'plan', fields: [{ field: 'plan', value: x.resume ? 'the plan of the saved debate' : x.plan || 'none found', fixed: x.resume }] },
+    { label: 'MVP, a shorter debate', fields: [{ field: 'mvp', value: x.mvp ? 'yes' : 'no', fixed: x.resume }] },
     { label: 'profile', fields: [{ field: 'profile', value: profileLabel(c, x) }] },
-    ...AGENTS.map(agent),
+    ...AGENTS.filter((a) => !x.mvp || !FULL_ONLY.includes(a)).map(agent),
     { label: 'show the cost at API prices', fields: [{ field: 'cost', value: x.showCost ? 'yes' : 'no' }] },
     ...(x.showCost ? [{ label: 'ask about cost every', fields: [{ field: 'budget' as const, value: `$${x.budgetStepUsd}` }] }] : []),
     { label: 'keep the computer awake', fields: [{ field: 'awake', value: x.keepAwake ? 'yes' : 'no' }] },
@@ -135,6 +139,7 @@ export function change(c: Context, x: Choice, field: Field, by: 1 | -1): Choice 
   }
   if (field === 'budget') return { ...x, budgetStepUsd: Math.max(BUDGET_STEP, x.budgetStepUsd + by * BUDGET_STEP) };
   if (field === 'away') return { ...x, away: next(AWAY, x.away, by) };
+  if (field === 'mvp') return { ...x, mvp: !x.mvp };
   if (field === 'cost') return { ...x, showCost: !x.showCost };
   if (field === 'awake') return { ...x, keepAwake: !x.keepAwake };
   const [agent, key] = field.split('.') as [Agent, 'model' | 'effort'];
@@ -152,6 +157,8 @@ export function hints(c: Context, x: Choice): string[] {
     ...(waits.length ? [`The debate cannot start before you answer ${waits.map((e) => `${e.id} (${e.question})`).join(', ')}.`] : []),
     ...(others.length ? [`Open questions on this branch or its files: ${others.map((e) => `${e.id} ${e.question} For now: ${e.now}`).join('; ')}`] : []),
     ...(risky.length && x.profile !== 'max' ? [`The plan touches ${risky.join(', ')}. The max profile is suggested for that.`] : []),
+    ...(x.mvp ? ['The short debate leaves out the architecture reviewer, the judge, /code-review and /security-review. "Finish the review" runs them later.'] : []),
+    ...(x.mvp && risky.length ? [`For ${risky.join(', ')} the full debate is suggested: set MVP to no.`] : []),
     ...(!x.resume && !x.plan ? [`No markdown file here has the sections ${c.project.cfg.plan.sections.join(', ')}. For a plan elsewhere: devloop debate <plan.md>`] : []),
     ...(c.flags.effort ? [`Effort ${c.flags.effort} for every agent comes from --effort.`] : []),
     ...(c.flags.securityEffort ? [`Effort ${c.flags.securityEffort} for reviewer-security and /security-review comes from --security-effort.`] : []),
@@ -164,10 +171,10 @@ export function toState(c: Context, x: Choice, pluginRoot: string): State {
   const own = { profile: profileLabel(c, x), agents: x.agents };
   if (!x.resume || !saved) {
     const { path, text } = c.plans.find((p) => p.path === x.plan)!;
-    return { ...freshState(c.project, pluginRoot, text, path, x.profile), ...own, budgetStepUsd: x.budgetStepUsd, nextBudgetAskUsd: x.budgetStepUsd };
+    return { ...freshState(c.project, pluginRoot, text, path, x.profile, x.mvp), ...own, budgetStepUsd: x.budgetStepUsd, nextBudgetAskUsd: x.budgetStepUsd };
   }
   // The defaults fill what a state from an older devloop does not have.
-  const state = { ...freshState(c.project, pluginRoot, saved.plan, saved.planPath ?? '', c.project.cfg.debate.profile), ...saved };
+  const state = { ...freshState(c.project, pluginRoot, saved.plan, saved.planPath ?? '', c.project.cfg.debate.profile, !!saved.mvp), ...saved };
   if (!same(saved.agents, x.agents)) Object.assign(state, own, { switched: undefined });
   if (saved.budgetStepUsd !== x.budgetStepUsd) {
     state.budgetStepUsd = x.budgetStepUsd;
