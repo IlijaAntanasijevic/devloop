@@ -53,6 +53,24 @@ export const understoodSchema = obj({ text: str, questions });
 export const documentsSchema = obj({ ...documents, questions });
 export const designSchema = obj({ ...documents, page: obj({ lang: str, title: str, css: str, body: str, script: str }), questions });
 export const changeSchema = obj({ ...documents, branch: str, content: str, questions });
+// Steps 8 to 10 of a project from zero.
+const strs = { type: 'array', items: str };
+export const setupSchema = obj({
+  mainBranch: str,
+  check: { type: 'string', description: 'The quick command for while the work goes on, or empty.' },
+  commitTypes: strs,
+  branch: { type: 'string', description: 'A regex for the names of branches, or empty for any name.' },
+  script: { type: 'string', description: 'The whole text of tools/verify.sh, only when the task asks for it; otherwise empty.' },
+  reasons: { type: 'string', description: 'For the owner: one short line per value, why it is that one.' },
+  questions,
+});
+const skill = { name: str, pattern: { type: 'string', description: 'A regex for the paths, relative to the project, whose work needs the skill.' }, always: { type: 'array', items: { type: 'string', enum: ['implementer', 'critic', 'reviewer-security', 'reviewer-arch', 'judge'] }, description: 'The agents that need it in every call, whatever the paths. Usually empty: the implementer and the critic get it by the paths.' } };
+export const skillListSchema = obj({ skills: { type: 'array', items: obj({ ...skill, covers: str }) }, questions });
+export const skillTextsSchema = obj({ skills: { type: 'array', items: obj({ ...skill, text: str }) }, questions });
+export const skillTestsSchema = obj({ cases: { type: 'array', items: obj({ skill: str, name: str, expected: str, prompt: str, graders: { type: 'array', items: obj({ name: str, text: str }) } }) }, questions });
+// A change of the idea: first what it touches, then the exact edits.
+export const affectedSchema = obj({ text: str, built: { type: 'array', items: str, description: 'The branches of the roadmap whose finished code the change touches.' }, questions });
+export const ideaSchema = obj({ ...documents, closes: { type: 'array', items: str, description: 'The IDs of open questions this change answers or makes pointless.' }, code: strs, sensitive: { type: 'boolean', description: 'Whether `code` touches access, personal data, payments or deleting data.' }, questions });
 export const termsSchema = obj({ terms: { type: 'array', items: str }, questions });
 export const factsSchema = obj({ facts: { type: 'array', items: obj({ term: str, text: str, sources: { type: 'array', items: str } }) } });
 

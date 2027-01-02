@@ -127,8 +127,8 @@ export type State = {
 };
 
 // `done` holds the finished steps; `kept` the lines of Decisions the plan file already had; answers before `from` belong to the rules or an earlier plan.
-// `project` writes the documents of a project from zero, `change` corrects them later; both have `documents`.
-export type Planning = { job: 'new' | 'compare' | 'late' | 'project' | 'change'; task: string; roadmap: string; shared: boolean; done: string[]; open: string[]; kept: string[]; from: number; documents?: DocumentsWork };
+// `project` writes the documents of a project from zero, `change` corrects them later, `idea` changes the idea behind them, and `step` is one step on its own, named by `task`; all four have `documents`.
+export type Planning = { job: 'new' | 'compare' | 'late' | 'project' | 'change' | 'idea' | 'step'; task: string; roadmap: string; shared: boolean; done: string[]; open: string[]; kept: string[]; from: number; documents?: DocumentsWork };
 
 // What the owner gave to start from: a file has no `parts`; of a folder the owner chose these, relative to it: a file, or `<folder>/**`.
 export type Source = { path: string; parts?: string[] };
@@ -153,9 +153,21 @@ export type DocumentsWork = {
   written: string[];
   // The corrections after docs-critic changed nothing, so it does not read again.
   settled?: boolean;
+  // The project's skills the owner chose, while their texts are not accepted yet.
+  skills?: SkillPlan[];
+  // A change of the idea: what it touches, as the owner accepted it, and the built branches in it.
+  affected?: string;
+  merged?: string[];
+  // The built branch that is not merged yet, and what its short debate changes in the code.
+  unmerged?: string;
+  code?: string[];
+  sensitive?: boolean;
 };
 
-// `start` is the first round of this answer, because one branch can get several.
+// A skill of the project: the paths whose work gets it, as a regex, and the agents that get it always.
+export type SkillPlan = { name: string; covers: string; pattern: string; always: AgentName[] };
+
+// `start` is the first round of this answer, because one branch can get several. Without an `id` the owner changed the idea and did not answer a question.
 export type LateAnswer = { id: string; question: string; now: string; answer: string; code: string[]; sensitive: boolean; start: number };
 
 // What the loop needs from the outside world; tests pass fakes, so the order of phases and rounds is tested code.

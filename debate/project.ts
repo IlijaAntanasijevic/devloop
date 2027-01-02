@@ -29,6 +29,11 @@ export const git = async (root: string, ...args: string[]) => (await sh('git', a
 export const works = (root: string, ...args: string[]) => git(root, ...args).then(() => true, () => false);
 
 export const BUSINESS = 'docs/BUSINESS.md';
+// Written in the last step of a project from zero.
+export const START_FILES = ['CLAUDE.md', 'README.md'];
+// The skills in the map that live in the project itself.
+export const projectSkills = ({ root, cfg: { skills } }: Pick<Project, 'root' | 'cfg'>) =>
+  [...new Set([...skills.byPath.flatMap((x: { skills: string[] }) => x.skills), ...Object.values<string[]>(skills.base).flat()])].filter((n) => !n.includes(':') && existsSync(join(root, '.claude/skills', n, 'SKILL.md')));
 export const projectDir = () => git(process.cwd(), 'rev-parse', '--show-toplevel');
 export const branchDir = (root: string, cfg: { debate: { dir: string } }, branch: string) => join(root, cfg.debate.dir, branch);
 
@@ -55,6 +60,9 @@ export type Project = {
   git: boolean;
   // The documents of a project from zero: not begun, still being written, or there.
   documents: 'none' | 'started' | 'done';
+  // A change of the idea that is not finished, and the steps after the documents whose files are not there.
+  changing: boolean;
+  missing: ('skills' | 'start')[];
 };
 
 export async function readState(path: string): Promise<State | undefined> {
@@ -74,6 +82,8 @@ export function writeState(path: string, s: State) {
 }
 
 export const projectStatePath = (p: Pick<Project, 'root' | 'cfg'>) => join(p.root, p.cfg.debate.dir, 'project.json');
+// The state of a change of the idea, or of one step on its own; a stop keeps it, and the next start goes on from it.
+export const stepStatePath = (p: Pick<Project, 'root' | 'cfg'>, step: string) => join(p.root, p.cfg.debate.dir, `project-${step}.json`);
 export const planStatePath = (p: Pick<Project, 'root' | 'cfg'>, branch: string) => join(branchDir(p.root, p.cfg, branch), 'plan.json');
 
 async function unfinishedPlans(root: string, cfg: Project['cfg'], open: OpenQuestion[]): Promise<Project['unfinished']> {
@@ -95,25 +105,29 @@ export function readRoadmap(root: string, cfg: Project['cfg']): string {
   }
 }
 
+// Read again where a run has just written it.
+export const roadmapOf = ({ root, cfg }: Pick<Project, 'root' | 'cfg'>) => parseRoadmap(readRoadmap(root, cfg), (b) => new RegExp(cfg.git.branch).test(b));
+
 export async function openProject(): Promise<Project> {
   if (!(await works(process.cwd(), 'rev-parse', '--show-toplevel'))) {
     const root = process.cwd();
     const cfg = loadConfig(root);
-    return { root, cfg, branch: '', dir: branchDir(root, cfg, ''), problem: 'This folder is not a git repo yet. "New project" on the first screen of devloop makes one.', open: [], unfinished: [], roadmap: [], git: false, documents: 'none' };
+    return { root, cfg, branch: '', dir: branchDir(root, cfg, ''), problem: 'This folder is not a git repo yet. "New project" on the first screen of devloop makes one.', open: [], unfinished: [], roadmap: [], git: false, documents: 'none', changing: false, missing: [] };
   }
   const root = await projectDir();
   const cfg = loadConfig(root);
   const branch = await git(root, 'branch', '--show-current');
   const dir = branchDir(root, cfg, branch);
   let problem: string | null;
-  if (!cfg.verify) problem = `${CONFIG_FILE} has no verify command; run /devloop:init in this project.`;
+  if (!cfg.verify) problem = `${CONFIG_FILE} has no verify command; choose "Setup" on the first screen of devloop.`;
   else if (!branch || branch === cfg.mainBranch) problem = `The debate loop runs only on a feature branch, not on ${cfg.mainBranch}.`;
   else problem = await originHeadProblem(root, cfg.mainBranch);
   const saved = branch ? await readState(join(dir, 'state.json')) : undefined;
   const open = openQuestions(root);
-  const form = new RegExp(cfg.git.branch);
   const documents = (await readState(projectStatePath({ root, cfg })))?.phase === 'planning' ? 'started' : existsSync(join(root, BUSINESS)) ? 'done' : 'none';
-  return { root, cfg, branch, dir, problem, saved, open, unfinished: await unfinishedPlans(root, cfg, open), roadmap: parseRoadmap(readRoadmap(root, cfg), (b) => form.test(b)), git: true, documents };
+  const changing = (await readState(stepStatePath({ root, cfg }, 'idea')))?.phase === 'planning';
+  const missing: Project['missing'] = documents !== 'done' ? [] : [...(globSync('.claude/skills/*/SKILL.md', { cwd: root }).length ? [] : ['skills' as const]), ...(START_FILES.every((f) => existsSync(join(root, f))) ? [] : ['start' as const])];
+  return { root, cfg, branch, dir, problem, saved, open, changing, missing, unfinished: await unfinishedPlans(root, cfg, open), roadmap: roadmapOf({ root, cfg }), git: true, documents };
 }
 
 export const projectOf = (p: Pick<Project, 'cfg'>, pluginRoot: string) => projectText(p.cfg, `node "${join(pluginRoot, 'bin/devloop.mjs')}"`);

@@ -5,13 +5,14 @@ import { join, relative, resolve } from 'node:path';
 import { CONFIG_FILE, loadConfig } from '../checks/config.mjs';
 import { PROJECT, QUESTIONS_FILE, closeQuestion, concerns, openQuestions, planWaits, settleFiles } from '../plan/questions.ts';
 import { compareBefore, finalAnswer, planBranchOf } from '../plan/run.ts';
+import { matchSkills } from '../plan/skills.ts';
 import { USAGE, parseCli } from './args.ts';
 import type { Cli } from './args.ts';
 import { commitMessage, runDebate } from './loop.ts';
 import { parsePlan } from './plan.ts';
 import { riskyTopics } from './profile.ts';
 import { branchDir, freshState, git, openProject, planStatePath, projectDir, projectStatePath, readState, unknownProfile, withDeps, writeState } from './project.ts';
-import type { Outcome, Project, RunOptions, Ui } from './project.ts';
+import type { FullUi, Outcome, Project, RunOptions, Ui } from './project.ts';
 import { nextSteps, renderReport } from './report.ts';
 import { skillNames } from './skills.ts';
 import { renderStats } from './stats.ts';
@@ -26,7 +27,7 @@ export async function check(name: 'check' | 'verify'): Promise<number> {
   const cfg = loadConfig(root);
   const command = (name === 'check' && cfg.check) || cfg.verify;
   if (!command) {
-    console.error(`${CONFIG_FILE} has no ${name} command; run /devloop:init in this project.`);
+    console.error(`${CONFIG_FILE} has no ${name} command; choose "Setup" on the first screen of devloop, or run /devloop:init in a Claude session.`);
     return 1;
   }
   const result = await runCheck(root, branchDir(root, cfg, (await git(root, 'branch', '--show-current')) || 'detached'), name, command);
@@ -102,7 +103,7 @@ export async function run(p: Project, state: State, o: RunOptions, ui: Ui): Prom
     writeState(join(p.dir, 'state.json'), s);
     writeFileSync(reportPath, renderReport(s, mine()));
   };
-  return withDeps(p, state, o, ui, save, async (deps) => {
+  const outcome = await withDeps(p, state, o, ui, save, async (deps): Promise<Outcome> => {
     try {
       const result = await runDebate(state, paths, deps, cfg.skills);
       settleFiles(root, state.branch, result.phase === 'done');
@@ -122,6 +123,9 @@ export async function run(p: Project, state: State, o: RunOptions, ui: Ui): Prom
       return { code: 2, report: true, text: `Paused: ${e.message}.\nEverything so far is saved. To go on, start devloop again and choose resume.` };
     }
   });
+  // A late answer is a small change, so the skills wait for the next whole debate.
+  const skills = outcome.code || state.late || !('pick' in ui) ? '' : await matchSkills(p, state.branch, o, ui as FullUi);
+  return skills ? { ...outcome, text: `${outcome.text}\n\n${skills}` } : outcome;
 }
 
 // The options, or an exit code when there is nothing to run.

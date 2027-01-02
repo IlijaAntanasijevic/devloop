@@ -1,6 +1,6 @@
 # devloop: implementation plan
 
-Status on 2027-01-01: phases 0 and 1 are done. Phase 2 is built and tried on one real branch. Phase 3 is built and tried in a throwaway project; the two real branches from its "Done when" are still to come. Phase 4 is split in two: 4a, the documents, is built and tried in a throwaway project, without a late answer; 4b is not started. Nothing from phase 5 on is built yet.
+Status on 2027-01-01: phases 0 and 1 are done. Phase 2 is built and tried on one real branch. Phase 3 is built and tried in a throwaway project; the two real branches from its "Done when" are still to come. Phase 4 is built and tried in two throwaway projects: 4a, the documents, and 4b, from the setup to the first branch and "Change the idea". Nothing from phase 5 on is built yet.
 
 **The idea.** devloop is a standalone terminal tool, plus a Claude Code plugin, that takes a project from an idea to reviewed code:
 
@@ -176,9 +176,6 @@ Measured on 22 sessions with the Coordino branch plan skill and on 15 debates, r
 
 | Question | Phase | My proposal |
 |---|---|---|
-| What does a changed idea do with a branch that is built but not merged? | 4b | The same as a late answer: a short debate in that branch. A merged one gets a new branch in the roadmap. |
-| When does devloop offer the update of the project skills? | 4b | After the debate of every branch until the first roadmap phase is done, and never without a yes |
-| Does a new idea in an unfinished project start over? | 4b | No. "Continue the project" is the only way on, and "Change the idea" comes when the documents are done. |
 | Which steps does the MVP debate skip? | 6 | Architecture reviewer and judge. Two rounds instead of three. |
 | Which project is the first real trial? | 7 | A small new one, not Coordino |
 | License and npm name | 8 | The npm name `devloop` is taken, so a scoped name such as `@owner/devloop` |
@@ -224,6 +221,30 @@ Measured on 22 sessions with the Coordino branch plan skill and on 15 debates, r
 | Confirming the rules | `BUSINESS.md` first, then all rules together |
 | `docs-critic` | Reads again if something changed, twice at most |
 | First branch | Always the foundation: skeleton, build, lint, one test and a passing `verify`. Only when the folder has no code. |
+
+### 3.7 Your answers on setup, skills and a change of the idea, 2027-01-01
+
+| Topic | Decision |
+|---|---|
+| The verify command | Always `bash tools/verify.sh`. In an empty project the first branch writes it. |
+| A project with code and no verify | The planner writes `tools/verify.sh` from the commands the project has, and you read it. A file that is already there stays. |
+| The values of the setup | The planner reads the project and proposes them. You accept them on one page. The git hooks and CI are questions of their own. |
+| `origin/HEAD` without a remote | devloop sets the local mark after a yes |
+| Writing the skills | First the list, then the texts of the chosen ones, read together |
+| Who else gets a skill | Asked for every skill: the planner proposes it, and you confirm it with the draft. The implementer and the critic get it by path. |
+| Updating the skills | Offered after every debate of the first roadmap phase, never without a yes. The changes go into the same branch. |
+| Testing the skills | Offered with that update, with the number of calls, and not while the skills are written |
+| Language | Skills in English, `CLAUDE.md` and `README.md` in the language of the documents |
+| `CLAUDE.md` | Short, with pointers, about 40 lines |
+| First branch | Right after the first commit devloop asks whether to plan it, and then opens the settings of the debate |
+| Skipped steps | Items on the first screen. Setup is always there, project skills and start files only while the project has none. |
+| A change of the idea | Told with text and files, like the idea itself. Confirmed in two steps: the list of what it touches, then the exact edits. |
+| What a change can touch | The documents, the roadmap and the plans, and also the skills, `CLAUDE.md` and `README.md` |
+| `docs-critic` after a change | Always once |
+| A branch that is built | You say whether it is merged. A merged one gets a new branch in the roadmap. One that is not merged gets a short debate, and only while you are on it. |
+| A change you stop | Saved, as "Continue the change" |
+| A new idea in an unfinished project | It can start over, after a yes |
+| `/devloop:start` | Gets steps 8 to 11, but not "Change the idea" |
 
 ## 4. How it fits together
 
@@ -395,7 +416,7 @@ week     ####------  39%
 
 Not tried live yet: a blocking question without an answer, a late answer on a merged branch, and the comparison of an older plan. They have tests with scripted agents.
 
-### Phase 4: a project from zero (4a built, 4b left)
+### Phase 4: a project from zero (built)
 
 **Goal:** start with an idea in your head, end with a first branch that is ready for the debate.
 
@@ -435,7 +456,13 @@ Not tried live yet: a blocking question without an answer, a late answer on a me
 - A blocking question without an answer leaves `Open: Q-3` in the document, and the roadmap must name the branches that wait for it.
 - An old project is read through permissions for exactly the chosen folders. Usual secret files stay closed.
 
-**4b, left:** steps 8 to 11 and "Change the idea". Until then a new project gets its config from `/devloop:init` and its first plan from "New plan".
+**4b, built:** steps 8 to 11, the same steps on their own from the first screen, and "Change the idea".
+
+- The setup, the skills and the start files are each asked about first. A skipped step stays on the first screen.
+- The plan of the first branch gets the task to write `tools/verify.sh`, because no debate could end without it.
+- The config keeps only what differs from the defaults, and a file of the owner is replaced only after they see the difference.
+- A skill with a broken head, a plan that the debate could not read, or a roadmap that lost a built branch goes back to the planner with the reason.
+- `claude plugin eval` does not load a skill that is alone in its folder. The tests therefore run from a plugin made for the run in `.debate/skill-tests/`, and nothing is published.
 
 **The trial of 4a**, on 2027-01-01, in an empty folder with an invented tool library and an invented old script, planned with Opus. It went through steps 1 to 7 and the first reading of `docs-critic` with its corrections, and stopped there at the cost limit.
 
@@ -464,9 +491,53 @@ Not tried live yet: a blocking question without an answer, a late answer on a me
 - The first commit, tried without agents on a copy where the second reading was switched off by hand, held only the files devloop wrote. A file of the owner stayed out.
 - The cost is checked before a call and not during it, so the last call went $0.30 over the limit agreed for the trial.
 
-The trial showed six gaps, all fixed: the agent could not list a chosen folder and was not told how; a stop at the list for the internet paid for it again; the file name of a decision record was cut in the middle of a word; the list of folders said "1 files"; the roadmap step was not told the path of its file, so its first answer was sent back, for $0.29; and the progress line said "100%" and "at least -1 left" before the end. The fixes of the folder list, the roadmap path and the progress line were not run again with live agents.
+The trial showed six gaps, all fixed: the agent could not list a chosen folder and was not told how; a stop at the list for the internet paid for it again; the file name of a decision record was cut in the middle of a word; the list of folders said "1 files"; the roadmap step was not told the path of its file, so its first answer was sent back, for $0.29; and the progress line said "100%" and "at least -1 left" before the end. The fixes of the folder list, the roadmap path and the progress line ran with live agents in the trial of 4b.
 
-Not tried live yet: the second reading of `docs-critic`, an answer to an open question of the documents, and similar products.
+**The trial of 4b**, on 2027-01-01, in an empty folder with an invented command line tool for watering plants and an invented old script, planned with Opus and debated on Economy. It went from the idea to a finished first debate, and then through one change of the idea.
+
+| Step | Questions | Cost |
+|---|---|---|
+| Idea to roadmap, with the first reading of `docs-critic` | 7 | $3.04 |
+| Setup, 2 of 3 proposed skills, start files, first commit | 0 | $1.59 |
+| Plan of the first branch | 18 | $2.96 |
+| Its debate, one blocking finding, fixed | 10 | $3.99 |
+| Comparing the skills with the code, and writing 4 test tasks | | $1.55 |
+| One of the 4 skill tests | | $0.44 |
+| A late answer to an open question of the documents | | $0.64 |
+| A change of the idea: the list, the edits, `docs-critic` | 5 | $4.28 |
+| The short debate after the change | 1 | $1.25 |
+| The second reading of `docs-critic`, in a copy of the project | 2 | $1.06 |
+| Together | 43 | $20.80 |
+
+- The late answer changed 11 files, two skills among them, and the question is in no file any more.
+- The change of the idea proposed 66 edits in 11 files. `docs-critic` then found a real gap, the order in which a new command prints its lines. The short debate changed one line of code and added one test, and the check of the project passes.
+- The change added a new branch to the roadmap for what is not built yet.
+- The first reading of `docs-critic` found nothing in this small project, so there was no second one. For the second one, two contradictions were put by hand into a copy of the project. It found both, and the reading after the corrections found nothing.
+- The skill test passed all three checks with the skill. The run without the skill timed out while the computer slept, so there is no comparison.
+
+The trial showed seven gaps, all fixed:
+
+- No skill test could start, because `claude plugin eval` takes the preparation of a test only as a file in the folder of that test.
+- A test that failed to run was shown as "0 of 4 passed", and not as a test without a result.
+- The list of files for the first commit named a file twice.
+- A sentence about an open question ended with two full stops.
+- The progress line said "at least 0 left".
+- The list of a change planned a new branch for finished work before you were asked whether that work is merged.
+- The same list offered the test tasks of a skill, which the next step cannot change.
+
+The last two are changes in the text for the agent, and were not run again with live agents.
+
+Two small things stay as they are. The comparison updates the text of a skill and not the paths that turn it on. The commit message proposed after a short debate is the one of the first debate.
+
+Not tried live yet:
+
+- a change of the idea that touches a merged branch, and a change stopped in the middle
+- the setup of a project that has code and no verify command
+- the setup, the skills and the start files on their own from the first screen
+- all the skill tests in one run, and the comparison without the skill
+- steps 8 to 11 in `/devloop:start`
+- a project with a remote on GitHub, so CI ran nowhere
+- similar products
 
 ### Phase 5: memory
 

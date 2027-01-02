@@ -40,13 +40,20 @@ const SCRIPT = () => ({
   'docs-critic: Owner answers': none,
 });
 
-type Who = { asks?: string[]; replies?: Reply[]; confirms?: (true | string | null)[]; texts?: (string | null)[]; picks?: (number[] | null)[] };
+// The steps after the documents, and the first plan; skipped unless a test wants them.
+const AFTER: [RegExp, keyof Steps][] = [[/^The next step is the setup/, 'setup'], [/^The next step is the project's skills/, 'skills'], [/^The next step is CLAUDE/, 'start'], [/^The documents are ready\. Plan/, 'plan']];
+type Steps = { setup?: string; skills?: string; start?: string; plan?: string };
+type Who = { steps?: Steps; asks?: string[]; replies?: Reply[]; confirms?: (true | string | null)[]; texts?: (string | null)[]; picks?: (number[] | null)[] };
 function full(who: Who = {}) {
   const { ui, seen } = owner(who);
   const { texts = ['An app for bookings.'], picks = [] } = who;
   const lists: string[][] = [];
   const all: FullUi = {
     ...ui,
+    async ask(question, choices) {
+      const step = AFTER.find(([re]) => re.test(question))?.[1];
+      return step ? (who.steps?.[step] ?? 'n') : ui.ask(question, choices);
+    },
     write: async () => texts.shift() ?? null,
     async pick(title, _text, items) {
       lists.push([title, ...items.map((x) => x.label)]);
@@ -272,7 +279,7 @@ describe('docs-critic', () => {
     expect(keys().filter((k) => k === T.critic)).toHaveLength(2);
     expect(prompts(T.corrections)[1]).toContain('Four, really');
     // The commit is still ahead, so no step before it says that everything is done.
-    expect(seen.logs.filter((l) => /^\[/.test(l)).at(-1)).toMatch(/^\[90%\] Planning: commit · step 10, at least 0 left/);
+    expect(seen.logs.filter((l) => /^\[/.test(l)).at(-1)).toMatch(/^\[92%\] Planning: commit · step 13, at least 0 left/);
     expect(seen.logs.join('\n')).not.toMatch(/\[100%\]|at least -/);
   });
 

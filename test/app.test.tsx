@@ -25,13 +25,13 @@ const KEY = { up: '\x1b[A', down: '\x1b[B', right: '\x1b[C', left: '\x1b[D', ent
 
 function context(o: Partial<Project> = {}, flags = {}): Context {
   const root = mkdtempSync(join(tmpdir(), 'app-'));
-  const project: Project = { root, cfg: { ...DEFAULTS, verify: 'true' }, branch: 'feat/invoices', dir: join(root, '.debate/feat/invoices'), problem: null, open: [], unfinished: [], roadmap: [], git: true, documents: 'done', ...o };
+  const project: Project = { root, cfg: { ...DEFAULTS, verify: 'true' }, branch: 'feat/invoices', dir: join(root, '.debate/feat/invoices'), problem: null, open: [], unfinished: [], roadmap: [], git: true, documents: 'done', changing: false, missing: [], ...o };
   return { project, flags, plans: [{ path: 'docs/plans/feat/invoices.md', text: PLAN }, { path: 'docs/plans/old.md', text: PLAN }] };
 }
 
 const never = () => new Promise<never>(() => {});
 type Start = (context: Context, choice: Choice, ui: Ui) => Promise<Outcome>;
-type Jobs = Partial<Pick<AppProps, 'startPlan' | 'startAnswer' | 'startProject' | 'setLater'>>;
+type Jobs = Partial<Pick<AppProps, 'startPlan' | 'startAnswer' | 'startProject' | 'startIdea' | 'startStep' | 'setLater'>>;
 function open(o: { context?: Context; plan?: string; start?: Start; columns?: number; rows?: number } & Jobs = {}) {
   const first = o.context ?? context();
   const starts: Choice[] = [];
@@ -39,7 +39,7 @@ function open(o: { context?: Context; plan?: string; start?: Start; columns?: nu
     <App first={first} plan={o.plan} load={async () => first} start={(c, choice, ui) => {
       starts.push(choice);
       return o.start?.(c, choice, ui) ?? new Promise(() => {});
-    }} startPlan={o.startPlan ?? never} startAnswer={o.startAnswer ?? never} startProject={o.startProject ?? never} setLater={o.setLater ?? never} />,
+    }} startPlan={o.startPlan ?? never} startAnswer={o.startAnswer ?? never} startProject={o.startProject ?? never} startIdea={o.startIdea ?? never} startStep={o.startStep ?? never} setLater={o.setLater ?? never} />,
   );
   const size = (columns: number, rows: number) => {
     Object.defineProperty(app.stdout, 'columns', { value: columns, configurable: true });
@@ -103,7 +103,7 @@ describe('home', () => {
     await a.press();
     expect(a.screen()).toContain('› New debate');
     expect(a.screen()).not.toContain('Resume');
-    await a.press(KEY.down, KEY.down, KEY.down, KEY.enter);
+    await a.press(KEY.down, KEY.down, KEY.down, KEY.down, KEY.enter);
     expect(a.screen()).toContain('devloop  config');
     expect(a.screen()).toContain('mainBranch: main');
     await a.press(KEY.esc, '?');
@@ -185,7 +185,7 @@ describe('a project from zero', () => {
     const a = open({ context: fresh({ git: false, branch: '', problem: 'This folder is not a git repo yet.' }) });
     await a.press();
     expect(a.screen()).toContain('! This folder is not a git repo yet.');
-    expect(a.screen()).toContain('› New project  from an idea to a roadmap');
+    expect(a.screen()).toContain('› New project  from an idea to the first branch');
     for (const x of ['New plan', 'New debate', 'Config']) expect(a.screen()).not.toContain(x);
   });
 
@@ -304,10 +304,33 @@ describe('open questions', () => {
   it('l on the config screen changes what answering later does', async () => {
     const ways: string[] = [];
     const a = open({ setLater: (_c, way) => void ways.push(way) });
-    await a.press(KEY.down, KEY.down, KEY.down, KEY.enter);
+    await a.press(KEY.down, KEY.down, KEY.down, KEY.down, KEY.enter);
     expect(a.screen()).toContain('A question you answer later: asks every time how to go on.');
     await a.press('l');
     expect(ways).toEqual(['recommendation']);
+  });
+});
+
+describe('after the documents', () => {
+  it('the first screen offers what is missing, a change of the idea and the setup', async () => {
+    const started: string[] = [];
+    const jobs = { startStep: async (_c: Context, s: string) => (started.push(s), { code: 0, text: 'ok' }), startIdea: async () => (started.push('idea'), { code: 0, text: 'ok' }) };
+    const a = open({ context: context({ missing: ['skills', 'start'] }), ...jobs });
+    await a.press();
+    expect(a.screen()).toMatch(/Change the idea[\s\S]*Project skills[\s\S]*Start files[\s\S]*Config[\s\S]*Setup/);
+    expect(a.screen()).not.toContain('New project');
+    await a.press(KEY.down, KEY.down, KEY.enter, KEY.esc, KEY.down, KEY.down, KEY.down, KEY.enter);
+    expect(started).toEqual(['idea', 'skills']);
+  });
+
+  it('an unfinished project goes on or starts over, without a change of the idea', async () => {
+    const a = open({ context: context({ documents: 'started' }) });
+    await a.press();
+    expect(a.screen()).toMatch(/Continue the project[\s\S]*New project +starts over/);
+    expect(a.screen()).not.toContain('Change the idea');
+    const b = open({ context: context({ changing: true }) });
+    await b.press();
+    expect(b.screen()).toContain('Continue the change');
   });
 });
 
