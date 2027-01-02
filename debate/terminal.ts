@@ -15,7 +15,7 @@ export async function sleepUntil(at: number, tick: (rest: number) => void) {
 
 // Why a question can or cannot wait, for both terminals.
 export const marks = (q: Question) =>
-  q.blocks === undefined ? '' : `${q.blocks ? 'Blocks' : 'Does not block'}${q.why ? `: ${q.why.replace(/\.?\s*$/, '')}` : ''}.${q.sensitive && q.sensitive !== 'no' ? ` Sensitive: ${q.sensitive}. Until you answer: ${q.strictest || 'nothing is allowed'}.` : ''}`;
+  q.blocks === undefined ? '' : `${q.blocks ? 'Blocks' : 'Does not block'}${q.why ? `: ${q.why.replace(/\.?\s*$/, '')}` : ''}.${q.sensitive && q.sensitive !== 'no' ? ` Sensitive: ${q.sensitive}. Until you answer: ${(q.strictest || 'nothing is allowed').replace(/\.?\s*$/, '')}.` : ''}`;
 export const LATER = { yes: 'at the end again; without an answer the work stops there', no: 'on the list in docs/QUESTIONS.md, and the work goes on' };
 
 // Plain text output, for scripts, pipes and --plain: the script's menus, agents' questions and the status line.

@@ -91,3 +91,24 @@ What can go wrong with data, access and money, and how that is checked. A table 
 - The order follows what rests on what. In a project without code the first branch is the foundation: the skeleton with the build, lint, one test and one command that runs them all, without a feature of the product.
 - A branch is small enough to review in one sitting and leaves the product working.
 - Every rule and every protection belongs to some branch. A branch that needs an answer that is still open says so in its row.
+
+## `CLAUDE.md` and `README.md`
+
+`CLAUDE.md` goes into every call of every agent and every Claude session of the project, so each line costs something each time. About 40 lines:
+
+- what the project is, in one or two sentences;
+- the commands: the quick check, the full verify, how to start the product;
+- where things are: the logic, the index of the rules, the architecture, the decisions, the protections, the design, the roadmap, the open questions, each with one line that says when to read it;
+- the few things that must never happen, each with the name of the document that says it.
+
+It names the documents and does not repeat them, or the two drift apart.
+
+`README.md` is for a person who opens the repo for the first time: what the product does and for whom, what is needed to run it, how to start it and how to check it, and where the documents are. A command that does not exist yet is named as what the first branch will make.
+
+## A change of the idea
+
+The documents stay one whole. Everything that rests on the changed part changes with it: the rule, the flow, the screen, the protection, the decision record, the branch in the roadmap, the plan that is not built yet, the skill and the line in `CLAUDE.md`. Everything else stays word for word.
+
+- A decision record is history. When a decision no longer holds, a new record says what holds now and why, and the old one gets one line that names it.
+- A branch whose code is merged keeps its row. The change of its code is a new branch.
+- What the change makes pointless is removed, not left with a note.

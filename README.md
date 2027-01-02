@@ -46,9 +46,7 @@ devloop helps with spec-driven development. You write down what a branch must do
 - The agents can be wrong together, so look at the changes before you merge.
 - It is developed and tried on macOS. Windows is not tested yet.
 
-**Starting from an idea?** Choose **New project** in an empty folder. devloop asks about what you did not say and writes the product logic, the rules, the architecture, the design, the protections and the roadmap ([below](#a-project-from-zero)).
-
-**What comes next:** the config, project skills and first branch plan of such a project, also from the screen; see the [plan](docs/IMPLEMENTATION_PLAN.md).
+**Starting from an idea?** Choose **New project** in an empty folder. devloop asks about what you did not say, writes the documents and the roadmap, sets the project up and plans its first branch ([below](#a-project-from-zero)).
 
 ## Installation
 
@@ -94,7 +92,7 @@ After the installation, in a Claude session of the project: `/devloop:init`.
 
 `devloop` takes over the window and gives it back on exit, also after an error.
 
-- **First screen**: resume the saved debate or start a new one, a new or unfinished plan, a new or unfinished project, open questions, last report, memory, config, help. If a debate cannot start in this project, it says why; planning also works on the main branch, and a new project also in a folder without git.
+- **First screen**: resume the saved debate or start a new one, a new or unfinished plan, a new or unfinished project, open questions, a change of the idea, last report, memory, config, setup, help. Project skills and start files are there while the project has none. If a debate cannot start in this project, it says why; planning also works on the main branch, and a new project also in a folder without git.
 - **Settings**, before every run: the plan (every markdown file with the plan's sections is offered), profile, model and effort per agent, the cost step, keep-awake and what happens with your questions while you are away. The last choice is kept in `<debate.dir>/setup.json`; command line options win over it.
 - **Run**: the phases, what every agent does now, finished steps, cost and usage limits. `p` finishes the current step, saves and stops; `v` shows everything the agent does; `w` says that you go away; `?` is the help. `ctrl+c` stops at once, and the interrupted step is repeated after a resume.
 - **Questions**: an arrow, number or letter picks an answer and enter sends it. Nothing is picked in advance. `o` is your own answer, `a` asks the agent back and `l` answers later. In a long text enter makes a new line and `ctrl+d` sends it; in a list space turns a line on or off.
@@ -104,7 +102,7 @@ It works without colors (`NO_COLOR`) and in narrow windows.
 
 ## A project from zero
 
-**New project** goes from what you know to an accepted roadmap. It needs no code, no config and no git repo; it offers to make the repo.
+**New project** goes from what you know to the plan of the first branch. It needs no code, no config and no git repo; it offers to make the repo.
 
 1. **Tell.** Write or paste text, and add files or the folder of an old project. Of a folder you choose what is read; the list shows an estimate in tokens, without installed packages, generated files, pictures and usual secret files such as `.env`. A file is copied into `docs/input/` only if you say so.
 2. **Check.** devloop says what it understood, with the gaps and contradictions, and you correct it.
@@ -120,14 +118,32 @@ It works without colors (`NO_COLOR`) and in narrow windows.
    | Roadmap; in a folder without code the first branch is the foundation | `ROADMAP.md` |
 
 4. **A second look.** `docs-critic` reads everything with fresh eyes and asks about contradictions and gaps; after a correction it reads once more.
-5. **First commit**, only in a repo without one and after your yes: the files devloop wrote, on the main branch. Nothing is pushed.
+5. **Setup.** The planner proposes the quick command, the main branch and the forms of names, and you accept them on one page. Then devloop asks about CI and the git hooks. `verify` is always `bash tools/verify.sh`: the first branch writes it, or the planner does in a project that has code. A command that is already set stays.
+6. **Skills.** You choose from a list of areas, and only those are written, in English, to `.claude/skills/<project>-<area>/`. The implementer and the critic get a skill when their work touches its paths.
+7. **Start files.** A short `CLAUDE.md` that points to the documents, and `README.md`.
+8. **First commit**, only in a repo without one and after your yes: the files devloop wrote, on the main branch. Nothing is pushed. Without a remote it also offers the local mark that a debate needs in place of `origin/HEAD`.
+9. **First branch.** Its plan, [as below](#how-a-branch-is-planned), and then the settings of its debate.
 
 - **Small choices** are, as you pick before the start, either proposals in the text, marked `[proposal]` until you accept, or questions of their own.
 - **Internet.** The agent that knows your idea has none. Before the architecture you get a list of technology names; another agent, which gets only the lines you leave on, looks them up. Similar products are looked up the same way, but only if you turn it on (`plan.similar`), because a part of your idea then leaves the computer.
 - **The design page** opens without a connection, and the browser blocks everything it would load from outside.
 - **A question you answer later** does not stop the documents, not even a blocking one. `Open: Q-3` stands in the document, and a blocking question holds the plans of the branches that rest on it. Your answer goes into every document it touches; if code already rests on something else, it becomes a new branch in the roadmap.
-- Everything is saved after every answer; **Continue the project** goes on from there.
-- Before the first debate run `/devloop:init`, once the project has a `verify` command.
+- Everything is saved after every answer; **Continue the project** goes on from there, and **New project** starts over after your yes.
+- Steps 5 to 7 can be skipped. Each stays on the first screen, and **Setup** works in every project.
+
+### After the code is there
+
+After each debate in the first phase of the roadmap devloop offers to compare the project's skills with the real code, and then to test them. It says how many runs that takes; nothing starts without your yes, and the results stay on this computer.
+
+### Changing the idea
+
+**Change the idea** takes your words or files about what should be different, for example a new role.
+
+1. You read what the change touches: rules, decisions, roadmap, plans, skills and start files.
+2. You read the exact edits and accept them.
+3. `docs-critic` reads everything once more.
+
+For built code that the change touches devloop asks whether its branch is merged. A merged one gets a new branch in the roadmap. One that is not merged gets a short debate, and you have to be on it. A change you stop is kept as **Continue the change**.
 
 ## How a branch is planned
 

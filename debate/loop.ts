@@ -36,12 +36,13 @@ const TOOLS_STEPS: (keyof RoundLog)[] = ['codeReview', 'securityReview', 'implem
 const TOOLS_NEXT_STEPS: (keyof RoundLog)[] = ['implementer', 'verify'];
 const STEP_KEYS = [...new Set([...IMPLEMENTATION_STEPS, ...REVIEW_FIX_STEPS, ...TOOLS_STEPS])];
 export const PLANNING_STEPS = ['shared', 'draft', 'implementer', 'critic', 'plan', 'accept'];
-export const PROJECT_STEPS = ['tell', 'check', 'business', 'rules', 'architecture', 'design', 'protections', 'roadmap', 'docs-critic-1', 'commit'];
+export const PROJECT_STEPS = ['tell', 'check', 'business', 'rules', 'architecture', 'design', 'protections', 'roadmap', 'last look', 'setup', 'skills', 'start', 'commit'];
+export const IDEA_STEPS = ['tell', 'affected', 'edits', 'last look'];
 
 // Done steps against the fewest still ahead if every step from now ends clean.
 export function progress(s: State): { done: number; remaining: number; percent: number } {
   if (s.planning) {
-    const steps = s.planning.job === 'project' ? PROJECT_STEPS : PLANNING_STEPS.filter((k) => k !== 'shared' || s.planning!.shared);
+    const steps = s.planning.job === 'project' ? PROJECT_STEPS : s.planning.job === 'idea' ? IDEA_STEPS : PLANNING_STEPS.filter((k) => k !== 'shared' || s.planning!.shared);
     const done = steps.filter((k) => s.phase === 'done' || s.planning!.done.includes(k)).length;
     return { done, remaining: steps.length - done, percent: Math.floor((100 * done) / steps.length) };
   }
@@ -419,7 +420,7 @@ async function implementation(c: Ctx, phase: 'implementation' | 'late') {
         const prompt = P.join(P.FIX, await handoff(c), about, P.findingsBlock(isLate ? 'Findings on the change' : 'Findings of the critic', open));
         return consult<ImplementerOutput>(c, 'implementer', prompt, implementerSchema);
       }
-      if (isLate) return consult<ImplementerOutput>(c, 'implementer', P.join(P.LATE_FIX, await handoff(c), about), implementerSchema);
+      if (isLate) return consult<ImplementerOutput>(c, 'implementer', P.join(P.lateFix(state.late!), await handoff(c), about), implementerSchema);
       // Questions before the first line of code.
       if (!log.asked) {
         await consult(c, 'implementer', P.join(P.PREFLIGHT, planWithProject(state), await newSkills(c, 'implementer')), questionsSchema);
@@ -440,7 +441,7 @@ async function implementation(c: Ctx, phase: 'implementation' | 'late') {
         P.diffBlock(await deps.diff()),
         P.verifyBlock(verify),
       );
-    const critic = await step(c, log, 'critic', async () => consult<Review>(c, 'critic', await look('critic', 'critic', isLate ? P.CRITIC_LATE : P.CRITIC_FIRST), reviewSchema));
+    const critic = await step(c, log, 'critic', async () => consult<Review>(c, 'critic', await look('critic', 'critic', isLate ? P.criticLate(state.late!) : P.CRITIC_FIRST), reviewSchema));
     const security = isLate && state.late!.sensitive
       ? await step(c, log, 'security', async () => consult<Review>(c, 'reviewer-security', await look('reviewer-security', 'security', P.SECURITY_LATE), reviewSchema))
       : undefined;

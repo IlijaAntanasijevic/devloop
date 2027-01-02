@@ -73,7 +73,7 @@ export function configText(p: Project): string {
   const list = (of: [string, string][]) => (of.length ? of.map(([k, v]) => `${k}: ${v || 'none'}`).join('\n') : 'Nothing.');
   return [
     `A question you answer later: ${WAY_TEXT[p.cfg.questions.later as keyof typeof WAY_TEXT] ?? WAY_TEXT['']}. l changes it.`,
-    `To change another value, run /devloop:init in a Claude session of this project, or edit ${CONFIG_FILE}.`,
+    `"Setup" on the first screen changes the commands, the main branch and the forms of names; for any other value run /devloop:init in a Claude session of this project, or edit ${CONFIG_FILE}.`,
     `\n## Set by this project\n\n${list(rows.filter(([k]) => own.has(k)))}`,
     `\n## Defaults\n\n${list(rows.filter(([k]) => !own.has(k)))}`,
   ].join('\n');
@@ -94,8 +94,17 @@ Long text: enter makes a new line, ctrl+d sends. A list: space turns a line on o
 ## A project from zero
 
 New project takes what you know, in any order: your own text, files, or the folder of an old project, of which you choose what is read. devloop says what it understood, and then writes the logic of the product, the rules by area, the architecture, the design, the protections and the roadmap. You accept each document or write what to change, also in an earlier one. Lines that end with [proposal] are the agent's idea; the mark goes away when you accept. At the end docs-critic reads everything and asks about contradictions and gaps.
+Then come the setup (config, checks, git hooks, CI), the project's skills, CLAUDE.md and README.md, one commit, and the plan of the first branch. Each asks before it starts, and what you skip stays on the first screen.
 The agent that knows your idea has no internet. Another one looks up only the words you confirm.
 Everything is saved after each answer. Continue the project goes on from there.
+
+## Changing the idea
+
+Change the idea takes your words about what should be different. You first read what the change touches, then the exact edits of every document, plan, skill and start file, and docs-critic reads everything once more. For a merged branch the change becomes a new branch in the roadmap; in the branch you are on, if it is not merged, a short debate changes the code.
+
+## Skills of the project
+
+They are written before the code. After each debate in the first phase of the roadmap devloop offers to compare them with it, and then to test them, with the number of runs. Nothing of that happens without your yes.
 
 ## Planning a branch
 

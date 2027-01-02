@@ -18,6 +18,7 @@ import type { OpenQuestion } from './questions.ts';
 import { addBranch } from './roadmap.ts';
 import type { RoadmapPhase } from './roadmap.ts';
 import { applyRules, writeAll } from './rules.ts';
+import { SCRIPT, VERIFY } from './setup.ts';
 
 // Questions of the documents without which a branch cannot be planned.
 export const heldBy = (open: OpenQuestion[], branch: string) => open.filter((e) => e.blocks && !e.answer && e.branch !== branch && concerns(e, branch));
@@ -138,6 +139,12 @@ async function finished(p: Project, branch: string, ui: Ui): Promise<Outcome> {
   return todo ? { code: 0, text: `The plan is in ${path}.\n${todo}` } : { code: 0, text: `The plan is in ${path}.`, plan: path };
 }
 
+// The verify command of a new project does not exist yet; without it no debate of any branch could end.
+const noVerify = ({ root, cfg }: Project) =>
+  cfg.verify === VERIFY && !existsSync(join(root, SCRIPT))
+    ? `\n\nThis branch also creates \`${SCRIPT}\`, which does not exist yet: \`${VERIFY}\` runs the build, lint and all tests from the root of the repo, stops at the first failure (\`set -euo pipefail\`) and ends with \`node tools/checks/actions-pinned.mjs\`.${cfg.check ? ` It also creates the quick command \`${cfg.check}\`, if it does not exist.` : ''} Put both into the criteria and the paths.`
+    : '';
+
 // No `branches` means a task in the owner's words.
 export type PlanJob = { phase?: RoadmapPhase; branches: string[]; agent: AgentConfig };
 
@@ -161,7 +168,7 @@ export const newPlan = (p: Project, job: PlanJob, o: RunOptions, ui: Ui): Promis
     const ready: string[] = [];
     const waiting: string[] = [];
     for (const branch of branches.length ? branches : ['']) {
-      const state = planState({ branch, task: task || `The branch \`${branch}\` from the roadmap.`, roadmap: phase?.text ?? '', shared }, optionsOf(p, o, job.agent));
+      const state = planState({ branch, task: `${task || `The branch \`${branch}\` from the roadmap.`}${noVerify(p)}`, roadmap: phase?.text ?? '', shared }, optionsOf(p, o, job.agent));
       // What the documents left open holds for this branch too, so its plan and code say so.
       if (branch) state.planning!.kept = openQuestions(p.root).filter((e) => !e.answer && e.needs?.includes(branch)).map(openLine);
       try {

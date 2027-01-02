@@ -43,15 +43,16 @@ export function summary(output: unknown, changed: number): string {
   return changed ? `changed ${plural(changed, 'file')}` : 'done';
 }
 
-const PROJECT = [['Idea', 'tell'], ['Check', 'check'], ['Business', 'business'], ['Rules', 'rules'], ['Architecture', 'architecture'], ['Design', 'design'], ['Protections', 'protections'], ['Roadmap', 'roadmap'], ['Last look', 'commit']];
+const PROJECT = [['Idea', 'tell'], ['Check', 'check'], ['Business', 'business'], ['Rules', 'rules'], ['Architecture', 'architecture'], ['Design', 'design'], ['Protections', 'protections'], ['Roadmap', 'roadmap'], ['Last look', 'last look'], ['Setup', 'setup'], ['Skills', 'skills'], ['Start files', 'start'], ['Commit', 'commit']];
+const IDEA = [['Change', 'tell'], ['What it touches', 'affected'], ['Edits', 'edits'], ['Last look', 'last look']];
 
 export type Mark = 'done' | 'now' | 'todo';
 export function phases(s: State): { label: string; mark: Mark }[] {
   const marked = (labels: string[], at: number) => labels.map((label, i) => ({ label, mark: (i < at ? 'done' : i === at ? 'now' : 'todo') as Mark }));
   if (s.planning) {
-    const { job, done, shared } = s.planning;
-    if (job !== 'new' && job !== 'project') return marked([job === 'compare' ? 'Compare' : 'Late answer'], s.phase === 'done' ? 1 : 0);
-    const steps = job === 'project' ? PROJECT : [...(shared ? [['Shared', 'shared']] : []), ['Draft', 'draft'], ['Questions', 'critic'], ['Plan', 'accept']];
+    const { job, done, shared, task } = s.planning;
+    if (job === 'compare' || job === 'late' || job === 'change' || job === 'step') return marked([job === 'step' ? task : job === 'compare' ? 'Compare' : 'Late answer'], s.phase === 'done' ? 1 : 0);
+    const steps = job === 'project' ? PROJECT : job === 'idea' ? IDEA : [...(shared ? [['Shared', 'shared']] : []), ['Draft', 'draft'], ['Questions', 'critic'], ['Plan', 'accept']];
     const at = steps.findIndex(([, step]) => !done.includes(step));
     return marked(steps.map(([label]) => label), s.phase === 'done' || at < 0 ? steps.length : at);
   }

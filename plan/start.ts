@@ -4,20 +4,24 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { checkBranch } from '../checks/commits.mjs';
 import { CONFIG_FILE, loadConfig } from '../checks/config.mjs';
-import { git, projectOf, projectStatePath, readRoadmap, readState, withDeps, works, writeState } from '../debate/project.ts';
+import { context, startLate } from '../debate/loop.ts';
+import { run } from '../debate/main.ts';
+import { branchDir, git, projectOf, projectStatePath, readRoadmap, readState, roadmapOf, stepStatePath, withDeps, works, writeState } from '../debate/project.ts';
 import type { FullUi, Outcome, Project, RunOptions } from '../debate/project.ts';
 import { Stop } from '../debate/types.ts';
 import type { State } from '../debate/types.ts';
 import { ignoreDebate, mergeConfig } from '../init/init.mjs';
-import { applyDocuments, docsPatch, documentsOf, documentsText, finalTexts, openProblem, pageHtml } from './documents.ts';
+import { applyDocuments, docsPatch, documentsOf, documentsText, finalTexts, ideaProblem, openProblem, orphans, pageHtml } from './documents.ts';
 import { resolveDecision } from './file.ts';
+import { ideaState, planIdea } from './idea.ts';
 import { lateAnswer } from './planning.ts';
-import { applyAnswer, changeState, planProject, projectIntro, projectState } from './project.ts';
-import type { ProjectChoice, ProjectDeps } from './project.ts';
+import { STEPS, applyAnswer, changeState, planProject, projectIntro, projectState } from './project.ts';
+import type { ProjectChoice, ProjectDeps, Step } from './project.ts';
 import { PROJECT, QUESTIONS_FILE, changeQuestion, closeQuestion, markedFiles, openQuestions, planPath, removeMarks, sameAsNow } from './questions.ts';
-import { addBranch, parseRoadmap } from './roadmap.ts';
+import { addBranch } from './roadmap.ts';
 import { writeAll } from './rules.ts';
-import { askLanguages, optionsOf, outcome, planningModel } from './run.ts';
+import { askLanguages, heldBy, newPlan, optionsOf, outcome, planningModel } from './run.ts';
+import { markOriginHead, setupDeps } from './setup.ts';
 import { copyInput, hasCode, pathOf, survey } from './sources.ts';
 
 const OPEN: Partial<Record<NodeJS.Platform, [string, ...string[]]>> = { darwin: ['open'], win32: ['cmd', '/c', 'start', ''] };
@@ -31,7 +35,7 @@ const openFile = (path: string) =>
 const COMMIT = 'docs(project): describe the product and its roadmap';
 
 // Runs a job on the documents with the project's files behind it.
-async function withProjectDeps<T>(p: Project, state: State, o: RunOptions, ui: FullUi, save: (s: State) => void, work: (d: ProjectDeps) => Promise<T>): Promise<T> {
+export async function withProjectDeps<T>(p: Project, state: State, o: RunOptions, ui: FullUi, save: (s: State) => void, work: (d: ProjectDeps) => Promise<T>): Promise<T> {
   const { root } = p;
   const generated = p.cfg.debate.diffExclude;
   const code = await hasCode(root, generated);
@@ -57,16 +61,27 @@ async function withProjectDeps<T>(p: Project, state: State, o: RunOptions, ui: F
       copyInput: (path) => copyInput(root, path),
       check(step, out, closing) {
         try {
-          return openProblem(p, step, out, applyDocuments(p, step, out, w), open(), closing);
+          const files = applyDocuments(p, step, out, w);
+          return openProblem(p, step, out, files, open(), closing) ?? (step === 'idea' ? ideaProblem(p, out, files, w, open(), (id) => markedFiles(root, id).length > 0) : null);
         } catch (e) {
           return (e as Error).message;
         }
       },
-      show: (step, out) => documentsText(root, applyDocuments(p, step, out, w)),
+      show(step, out) {
+        const files = applyDocuments(p, step, out, w);
+        const left = step === 'idea' ? orphans(p, files) : [];
+        return [
+          documentsText(root, files),
+          ...(out.code?.length ? [`# The code of ${w.unmerged}\n\nAfter you accept, a short debate changes:\n${out.code.map((x) => `- ${x}`).join('\n')}`] : []),
+          ...(out.closes?.length ? [`# Open questions\n\nThe change settles ${out.closes.join(', ')}.`] : []),
+          ...(left.length ? [`# Plans without a branch\n\nTheir branch leaves the roadmap. Delete them yourself: ${left.join(', ')}`] : []),
+        ].join('\n\n');
+      },
       apply(step, out) {
         const files = finalTexts(applyDocuments(p, step, out, w));
         writeAll(root, files);
         for (const { id, branches } of out.needs) changeQuestion(root, id, { needs: branches });
+        for (const id of out.closes ?? []) closeQuestion(root, id);
         const docs = docsPatch(p, files);
         if (Object.keys(docs).length) {
           mergeConfig(root, { docs });
@@ -85,7 +100,7 @@ async function withProjectDeps<T>(p: Project, state: State, o: RunOptions, ui: F
       },
       async commit(paths) {
         if (await works(root, 'rev-parse', '--verify', '--quiet', 'HEAD')) return;
-        const files = [...paths, CONFIG_FILE, '.gitignore', QUESTIONS_FILE].filter((f) => existsSync(join(root, f)));
+        const files = [...new Set([...paths, CONFIG_FILE, '.gitignore', QUESTIONS_FILE])].filter((f) => existsSync(join(root, f)));
         const a = await ui.ask(`This repo has no commit yet, and a branch plan needs one. Commit the ${files.length} files devloop wrote? Nothing else is added and nothing is pushed.\n\n${files.map((f) => `- ${f}`).join('\n')}`, { y: 'yes, commit them', n: 'no, I do it myself' });
         if (a !== 'y') return;
         try {
@@ -95,6 +110,9 @@ async function withProjectDeps<T>(p: Project, state: State, o: RunOptions, ui: F
           throw new Stop(`git did not make the commit: ${((e as { stderr?: string }).stderr || (e as Error).message).trim()}`);
         }
       },
+      setup: setupDeps(p, o.pluginRoot, code, ui),
+      built: () => roadmapOf(p).flatMap((x) => x.branches).filter((b) => existsSync(join(branchDir(root, p.cfg, b), 'state.json'))),
+      debateProblem: (b) => (p.branch !== b ? `${b} is not merged, so its code changes on that branch. Switch to it first: git switch ${b}` : existsSync(join(branchDir(root, p.cfg, b), 'state.json')) ? null : `The debate of ${b} is not on this computer, so its code cannot follow from here`),
     }),
   );
 }
@@ -118,21 +136,28 @@ export const startProject = (p: Project, choice: ProjectChoice | null, o: RunOpt
   outcome(async () => {
     if (!(await prepare(p, ui))) return { code: 0, text: 'A project needs a git repo. Nothing changed.' };
     const path = projectStatePath(p);
-    const saved = choice ? undefined : await readState(path);
-    const state = saved ?? projectState(choice ?? { small: 'mark', similar: p.cfg.plan.similar }, optionsOf(p, o, choice ? { model: choice.model, effort: choice.effort } : planningModel(p)));
+    const saved = await readState(path);
+    if (choice && saved?.phase === 'planning' && (await ui.ask('This project is not finished yet. Start over? What you told devloop so far and your answers are deleted; the documents already written stay, and every new one is shown as its difference.', { n: 'no, keep it', y: 'yes, start over' })) !== 'y') return { code: 0, text: 'Nothing changed. To go on, choose "Continue the project" on the first screen.' };
+    const state = (choice ? undefined : saved) ?? projectState(choice ?? { small: 'mark', similar: p.cfg.plan.similar }, optionsOf(p, o, choice ? { model: choice.model, effort: choice.effort } : planningModel(p)));
     await withProjectDeps(p, state, o, ui, (s) => writeState(path, s), (d) => planProject(state, p.root, p.cfg, d));
     const committed = await works(p.root, 'rev-parse', '--verify', '--quiet', 'HEAD');
-    const phases = parseRoadmap(readRoadmap(p.root, p.cfg), (b) => new RegExp(p.cfg.git.branch).test(b));
+    if (p.cfg.verify) await markOriginHead(p, ui);
+    const phases = roadmapOf(p);
     const open = openQuestions(p.root).filter((e) => e.branch === PROJECT);
+    const first = phases[0]?.branches[0];
+    const held = first ? heldBy(open, first) : [];
+    if (committed && first && !held.length && !existsSync(join(p.root, planPath(first))) && (await ui.ask(`The documents are ready. Plan the first branch now? It is ${first}.`, { y: 'yes', n: 'no, later with "New plan"' })) === 'y') {
+      return newPlan({ ...p, roadmap: phases, open }, { phase: phases[0], branches: [first], agent: state.agents.planner! }, o, ui);
+    }
     return {
       code: 0,
       text: [
-        `The documents are ready. The roadmap has ${phases.flatMap((x) => x.branches).length} branches in ${phases.length} phases, the first one is ${phases[0]?.branches[0] ?? 'missing'}.`,
+        `The documents are ready. The roadmap has ${phases.flatMap((x) => x.branches).length} branches in ${phases.length} phases, the first one is ${first ?? 'missing'}${held.length ? `, and it waits for your answer to ${held.map((e) => e.id).join(', ')}` : ''}.`,
         ...documentsOf(p).map((f) => `  ${f}`),
         ...(open.length ? ['', `Open: ${open.map((e) => `${e.id} ${e.question}${e.needs?.length ? ` (needed by ${e.needs.join(', ')})` : ''}`).join('; ')}`] : []),
         '',
         ...(committed ? [] : [`Commit them before the first branch plan:\n  git add -A && git commit -m '${COMMIT}'`]),
-        ...(p.cfg.verify ? [] : [`${CONFIG_FILE} has no verify command yet; run /devloop:init in a Claude session of this project before the first debate.`]),
+        ...(p.cfg.verify ? [] : [`${CONFIG_FILE} has no verify command yet; choose "Setup" on the first screen before the first debate.`]),
         'Next: "New plan" on the first screen.',
       ].join('\n'),
     };
@@ -170,3 +195,53 @@ export const answerInDocuments = (p: Project, id: string, o: RunOptions, ui: Ful
       return { code: 0, text: `${id} is closed and the documents follow your answer.${left.length ? `\nRemove its comment by hand, because it shares a line with code: ${left.join(', ')}` : ''}` };
     });
   }, 'Nothing changed.');
+
+// One step after the documents on its own, also in a project that did not start with devloop.
+export const projectStep = (p: Project, step: Step, o: RunOptions, ui: FullUi): Promise<Outcome> =>
+  outcome(async () => {
+    await askLanguages(p, ui);
+    const path = stepStatePath(p, step);
+    const saved = await readState(path);
+    const state = saved?.phase === 'planning' ? saved : changeState(optionsOf(p, o, planningModel(p)));
+    Object.assign(state.planning!, { job: 'step', task: STEPS[step].title });
+    const w = state.planning!.documents!;
+    await withProjectDeps(p, state, o, ui, (s) => writeState(path, s), async (d) => {
+      await STEPS[step].run(context(state, [], d, p.cfg.skills), d);
+      state.phase = 'done';
+      await d.save(state);
+    });
+    if (step === 'setup') await markOriginHead(p, ui);
+    return { code: 0, text: [w.written.length ? 'Written, and not committed:' : 'Nothing was written.', ...w.written.map((f) => `  ${f}`)].join('\n') };
+  }, `What you accepted is saved. To go on, choose "${STEPS[step].title}" on the first screen again.`);
+
+// Without a saved change a new one starts.
+export const changeIdea = (p: Project, o: RunOptions, ui: FullUi): Promise<Outcome> =>
+  outcome(async () => {
+    const { root, cfg } = p;
+    const path = stepStatePath(p, 'idea');
+    const saved = await readState(path);
+    const state = saved?.phase === 'planning' ? saved : ideaState(optionsOf(p, o, planningModel(p)));
+    const before = roadmapOf(p).flatMap((x) => x.branches);
+    await withProjectDeps(p, state, o, ui, (s) => writeState(path, s), (d) => planIdea(state, p, d));
+    const w = state.planning!.documents!;
+    const added = roadmapOf(p).flatMap((x) => x.branches).filter((b) => !before.includes(b));
+    const text = ['The documents follow the change. Written, and not committed:', ...w.written.map((f) => `  ${f}`), ...(added.length ? ['', `New in ${cfg.docs.roadmap}: ${added.join(', ')}. Choose "New plan" for them.`] : [])].join('\n');
+    if (!w.unmerged) return { code: 0, text };
+
+    const debatePath = join(branchDir(root, cfg, w.unmerged), 'state.json');
+    const debate = (await readState(debatePath))!;
+    const plan = join(root, planPath(w.unmerged));
+    if (existsSync(plan)) debate.plan = readFileSync(plan, 'utf8');
+    const decided = `${w.idea}\n\n${w.affected}`;
+    if (debate.phase === 'stopped') return { code: 0, text: `${text}\n\nThe debate of ${w.unmerged} was stopped, so its next one starts from the changed plan.` };
+    if (debate.phase !== 'done') {
+      debate.answers.push({ phase: debate.phase, round: debate.round, agent: 'planner', question: 'The owner changed the idea behind this branch.', answer: `${decided}\n\nChange in the code:\n${w.code!.map((x) => `- ${x}`).join('\n')}` });
+      writeState(debatePath, debate);
+      return { code: 0, text: `${text}\n\nThe debate of ${w.unmerged} is not finished, so its agents get the change when you resume it.` };
+    }
+    startLate(debate, { id: '', question: '', now: '', answer: decided, code: w.code!, sensitive: !!w.sensitive });
+    // The change itself is finished now, so from here on only the debate remembers what is left to do.
+    writeState(debatePath, debate);
+    const result = await run(p, debate, o, ui);
+    return { ...result, text: `${text}\n\n${result.text}` };
+  }, 'Everything so far is saved. To go on, choose "Continue the change" on the first screen.');
