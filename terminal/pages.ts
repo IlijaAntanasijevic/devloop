@@ -1,6 +1,5 @@
-// The text screens: report, memory, config and help. All of them are markdown shown by the same page.
-import { readFileSync, readdirSync } from 'node:fs';
-import { homedir } from 'node:os';
+// The text screens: report, config and help. All of them are markdown shown by the same page.
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CONFIG_FILE } from '../checks/config.mjs';
 import { clean } from '../debate/events.ts';
@@ -42,24 +41,6 @@ const read = (path: string) => {
 
 export const reportText = (p: Project) => read(join(p.dir, 'report.md')) ?? 'No debate on this branch yet.';
 
-export function memoryText(p: Project, home = homedir()): string {
-  const notes = (title: string, dir: string, shown: string) => {
-    let files: string[] = [];
-    try {
-      files = readdirSync(dir).filter((f) => f.endsWith('.md')).sort();
-    } catch {
-      // no folder yet
-    }
-    return [`## ${title}`, shown, '', ...(files.length ? files.map((f) => `### ${f}\n\n${read(join(dir, f)) ?? ''}`) : ['No notes.']), ''].join('\n');
-  };
-  return [
-    'The agents do not read these notes yet, and devloop does not write them yet.',
-    '',
-    notes('Your habits', join(home, '.devloop/memory'), '~/.devloop/memory'),
-    notes('Rules of this project', join(p.root, '.claude/devloop/memory'), '.claude/devloop/memory'),
-  ].join('\n');
-}
-
 // What `later` does in this project.
 const WAY_TEXT: Record<Way | '', string> = { '': 'asks every time how to go on', recommendation: 'goes on by the recommendation', 'leave-out': 'leaves that part out' };
 
@@ -86,6 +67,7 @@ Long text: arrows, page up, page down, home and end scroll.
 Before a run: left and right change a value, tab moves between model and effort.
 During a run: p pauses after the current step, v shows everything the agent does.
 w tells devloop that you go away: questions that can wait go on the list instead of stopping the work.
+m remembers a rule, while the agents go on.
 A question: arrows, or its number or letter, pick an answer; enter sends it; page up and page down scroll it.
 a asks the agent back when a question is not clear; it answers and the question stays open. l answers later.
 On the config screen l changes what "answer later" does in this project.
@@ -118,6 +100,13 @@ A question that blocks needs a final answer: without it a plan stays unfinished 
 A question of the project's documents holds only the branches that rest on it. In the documents a line "Open: Q-3" stands where its answer belongs.
 Answer under Open questions on the first screen, or in the file. If the answer changes what was built, devloop shows what changes and runs a short debate.
 
+## Memory
+
+A note is one short rule that every agent follows from its next call on: your habits in ~/.devloop/memory hold in every project, the rules in .claude/devloop/memory in this one. What you decide for a branch wins over a note, and a rule of the project over a habit. An agent asks you when a note contradicts the project's rule files.
+m during a run saves what you write. After a debate devloop proposes up to 3 notes from your answers, and saves only what you confirm. In a Claude session: /devloop:remember.
+Memory on the first screen adds, changes, moves and removes notes. Each of the two places has room for 4000 characters; over that everything is still saved and sent, and devloop offers to remove some.
+Agents cannot change the notes. If the files change during a run, devloop shows you what changed and asks.
+
 ## How a debate runs
 
 1. Implement and Critique: the implementer writes, verify runs, the critic looks for problems. It repeats until nothing blocking is left.
@@ -141,6 +130,7 @@ devloop: this terminal
 devloop debate <plan.md>: straight to the settings for that plan; --help lists the options
 devloop debate --plain <plan.md>: text output, also used in scripts and pipes
 devloop stats [branch]: cost, tokens and time per agent; devloop stats project for the documents
+devloop memory: the notes; add, edit and remove change them
 devloop check, devloop verify: the project's quick and full check
 devloop pentest: the pentest agent
 `;

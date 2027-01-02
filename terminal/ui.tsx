@@ -93,9 +93,9 @@ export function Menu<T extends string>({ items, onPick, children }: { items: { i
 }
 
 // `long`: enter makes a new line and ctrl+d sends, so that no single key sends a text half written.
-function TextInput({ onDone, onCancel, long = false }: { onDone(text: string): void; onCancel(): void; long?: boolean }) {
+function TextInput({ onDone, onCancel, long = false, start: first = '', optional = false }: { onDone(text: string): void; onCancel(): void; long?: boolean; start?: string; optional?: boolean }) {
   // A ref, because several keys can come before the next render.
-  const v = useRef({ chars: [] as string[], at: 0 }).current;
+  const v = useRef({ chars: [...first], at: [...first].length }).current;
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const cursor = useRef<DOMElement>(null);
   const insert = (text: string) => {
@@ -131,7 +131,7 @@ function TextInput({ onDone, onCancel, long = false }: { onDone(text: string): v
     // Fast typing can bring the text and its enter as one input.
     if (!long && (key.return || /[\r\n]$/.test(input))) {
       const text = v.chars.join('').trim();
-      if (text) return onDone(text);
+      if (text || optional) return onDone(text);
     }
     redraw();
   });
@@ -224,7 +224,7 @@ export function Question({ prompt }: { prompt: Prompt }) {
           <Box key={o.key} ref={i === at ? chosen : undefined} flexDirection="column" backgroundColor={i === at ? C.selected : undefined}>
             <Text color={C.text} bold={i === at}>{i === at ? '›' : ' '} [{o.key}] {o.label}</Text>
             {o.detail && <Box paddingLeft={6}><Text color={i === at ? C.text : C.dim}>{o.detail}</Text></Box>}
-            {i === at && writing && <Box paddingLeft={4}><TextInput onDone={(text) => prompt.done(o.key, text)} onCancel={() => setWriting(false)} /></Box>}
+            {i === at && writing && <Box paddingLeft={4}><TextInput start={prompt.start} optional={prompt.optional} onDone={(text) => prompt.done(o.key, text)} onCancel={() => setWriting(false)} /></Box>}
           </Box>
         ))}
       </Scroll>

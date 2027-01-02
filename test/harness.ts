@@ -1,5 +1,9 @@
 // Fake Deps for loop tests: scripted agents, verify and owner answers; records everything in order.
 import { AgentError } from '../debate/types.ts';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openMemory } from '../plan/memory.ts';
 import type { AgentCall, AgentReply, Deps, Decision, Finding, ImplementerOutput, Judgement, Limits, Question, Reply, Review, State, Way } from '../debate/types.ts';
 
 export const finding = (id: string, blocking = true): Finding => ({
@@ -137,6 +141,7 @@ export function makeDeps(opts: Opts = {}) {
       events.push('wait');
       waits.push({ at, why });
     },
+    memory: openMemory(mkdtempSync(join(tmpdir(), 'notes-'))),
     newId: () => `id-${++ids}`,
     async save(s) { saves.push(structuredClone(s)); },
     log(line) { logs.push(line); },

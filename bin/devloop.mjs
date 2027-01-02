@@ -4,6 +4,7 @@
 // devloop check | devloop verify                    the project's quick and full check: one line after a pass, the end of the output after a failure
 // devloop stats [branch]                            cost, tokens and time per agent of a debate
 // devloop plan check <plan.md>                      whether a plan can be read and what still blocks its debate, for /devloop:plan
+// devloop memory [add|edit|remove]                  the notes every agent gets, of the owner and of the project
 // devloop pentest                                   pentest agent, interactive
 // devloop init status|copy [--ci] [--replace a,b]   files /devloop:init copies into the project
 // devloop config merge < patch.json                 merges a checked patch into .claude/devloop.json
@@ -60,10 +61,14 @@ if (isTerminal && (!cmd || (cmd === 'debate' && !args.includes('--plain')))) {
 } else if (cmd === 'stats') {
   const { stats } = await built('main');
   process.exit(await stats(arg));
+} else if (cmd === 'memory') {
+  const { memory } = await built('main');
+  process.exit(await memory(args));
 } else if (cmd === 'pentest') {
+  const { notesText } = await built('main');
   // The agent learns where the wrappers are; pentest-guard lets its Bash run only those files.
   const wrappers = `The Bash wrappers are in ${root}/pentest/ (http.sh, zap-baseline.sh, zap-api.sh, nuclei.sh). Call them by full path, in quotes if the path has a space.`;
-  const claudeArgs = ['--plugin-dir', root, '--agent', 'devloop:pentest', '--effort', loadConfig().pentest.effort, '--append-system-prompt', wrappers];
+  const claudeArgs = ['--plugin-dir', root, '--agent', 'devloop:pentest', '--effort', loadConfig().pentest.effort, '--append-system-prompt', [wrappers, notesText(projectRoot())].filter(Boolean).join('\n\n')];
   spawn('claude', claudeArgs, { stdio: 'inherit', env: { ...process.env, DEVLOOP_ROOT: root } }).on('close', (code) => process.exit(code ?? 1));
 } else if ((cmd === 'init' && (arg === 'status' || arg === 'copy')) || (cmd === 'config' && arg === 'merge')) {
   try {
@@ -73,6 +78,6 @@ if (isTerminal && (!cmd || (cmd === 'debate' && !args.includes('--plain')))) {
     process.exit(1);
   }
 } else {
-  console.error('Usage: devloop | devloop debate [options] <plan.md> | devloop check | devloop verify | devloop stats [branch] | devloop plan check <plan.md> | devloop pentest | devloop init status|copy [--ci] [--replace a,b] | devloop config merge < patch.json');
+  console.error('Usage: devloop | devloop debate [options] <plan.md> | devloop check | devloop verify | devloop stats [branch] | devloop plan check <plan.md> | devloop memory [add|edit|remove] | devloop pentest | devloop init status|copy [--ci] [--replace a,b] | devloop config merge < patch.json');
   process.exit(1);
 }

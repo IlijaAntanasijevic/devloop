@@ -82,6 +82,8 @@ After the installation, in a Claude session of the project: `/devloop:init`.
   - `--security-effort <level>`: effort for `reviewer-security` and `/security-review`; wins over `--effort`.
   - `--plain`: plain text also in a terminal.
   - `--help`: the options.
+- `/devloop:remember`: saves a rule you said in an ordinary Claude session as a note for the agents; also when you ask devloop to remember something in your own words.
+- `devloop memory`: the notes with their IDs. `memory add --project|--habit [--reason <why>] <rule>`, `memory edit <id> [--project|--habit] [--reason <why>] [<rule>]` and `memory remove <id>...` change them.
 - `devloop check` and `devloop verify`: the project's quick and full command. The exit code decides: one line after a pass; after a failure the unchanged end of the output and the path to the full log in `<debate.dir>/<branch>/logs/`.
 - `devloop stats [branch]`: cost, tokens, time per agent and the number of questions, of the planning and of the debate, and which commands put the most into the context. `devloop stats project` is for the documents of a project from zero.
 - `devloop plan check <plan.md>`: whether the debate can read a plan, which skills its paths bring and which open question still blocks it; `/devloop:plan` uses it.
@@ -94,9 +96,9 @@ After the installation, in a Claude session of the project: `/devloop:init`.
 
 - **First screen**: resume the saved debate or start a new one, a new or unfinished plan, a new or unfinished project, open questions, a change of the idea, last report, memory, config, setup, help. Project skills and start files are there while the project has none. If a debate cannot start in this project, it says why; planning also works on the main branch, and a new project also in a folder without git.
 - **Settings**, before every run: the plan (every markdown file with the plan's sections is offered), profile, model and effort per agent, the cost step, keep-awake and what happens with your questions while you are away. The last choice is kept in `<debate.dir>/setup.json`; command line options win over it.
-- **Run**: the phases, what every agent does now, finished steps, cost and usage limits. `p` finishes the current step, saves and stops; `v` shows everything the agent does; `w` says that you go away; `?` is the help. `ctrl+c` stops at once, and the interrupted step is repeated after a resume.
+- **Run**: the phases, what every agent does now, finished steps, cost and usage limits. `p` finishes the current step, saves and stops; `v` shows everything the agent does; `w` says that you go away; `m` remembers a rule while the agents go on; `?` is the help. `ctrl+c` stops at once, and the interrupted step is repeated after a resume.
 - **Questions**: an arrow, number or letter picks an answer and enter sends it. Nothing is picked in advance. `o` is your own answer, `a` asks the agent back and `l` answers later. In a long text enter makes a new line and `ctrl+d` sends it; in a list space turns a line on or off.
-- **Memory** only shows the notes from `~/.devloop/memory/` and `.claude/devloop/memory/`; the agents do not read them yet.
+- **Memory** adds, changes, moves and removes [notes](#memory).
 
 It works without colors (`NO_COLOR`) and in narrow windows.
 
@@ -184,6 +186,21 @@ Planning uses Opus with high effort in every profile (`plan.model`, `plan.effort
 - **Keep-awake.** The computer does not go to sleep during a debate (macOS and Windows; not with a closed lid).
 - **`origin/HEAD` is needed**, because `/security-review` compares with it. If it is missing, the debate does not start and prints the command that sets it.
 
+## Memory
+
+You say a rule once, and every agent follows it. A note is one short rule in a file of its own, with the reason, the date and who worded it.
+
+| Place | Holds | In git |
+|---|---|---|
+| `~/.devloop/memory/` | Your habits, in every project | No, only on this computer |
+| `.claude/devloop/memory/` | Rules of this project | Yes, for everyone who works on it |
+
+- **Ways in.** `m` during a run, **Memory** on the first screen, `devloop memory add` and `/devloop:remember` save what you write, word for word. After a finished debate devloop proposes up to 3 notes from your answers in the plan and in the debate. Each one shows the answer it comes from, and you save it, reword it or refuse it. Without new answers there is no call.
+- **Who gets them.** Every agent from its next call on, also `/code-review`, `/security-review` and the pentest. Only the researcher does not, because it is on the internet. In an ordinary Claude session `/devloop:plan` and `/devloop:start` read them.
+- **Which one wins.** Your decision for the branch, then a rule of the project, then a habit. A note that contradicts `docs/RULES.md` or the other rule files becomes a question.
+- **Only your words make a note.** The agent that proposes notes sees your answers and nothing of the code. A hook stops agents that try to change the files. During a run devloop also compares the files around every call and asks you about a change it did not make. The hook is a seatbelt, not a wall, and notes that came with a cloned repo are followed like its `CLAUDE.md`, so read them first.
+- **Size.** Each place has room for 4,000 characters, because the notes go out with every call. From 80% the proposals after a debate also merge or remove old notes. Over the limit a note is still saved and sent, with a warning and a list of what you can remove.
+
 ## Config `.claude/devloop.json`
 
 Every field is optional. Process values have defaults; project values have none and init sets them. The file holds only what the project set, so a new version of the plugin brings its new defaults; `config merge` rejects an unknown key, a wrong type and a regex that does not compile.
@@ -221,14 +238,14 @@ A skill from the plugin is written `devloop:<name>`, a project skill by its bare
 
 ## What is in the plugin
 
-- `agents/`: `devloop:implementer`, `critic`, `reviewer-security`, `reviewer-arch`, `judge`, `planner`, `docs-critic`, `researcher` (internet, no files), `pentest`.
-- `skills/`: `start` and `plan` (their `references/documents.md` and `references/planning.md` are the one text about a new project and about a branch plan, for the terminal too); `init` and `new-skill` (the format of a project skill is in `new-skill/references/format.md`); `security-privacy`, `quality-ops` and `code-quality`, general rules with standard IDs (OWASP API Top 10 2023, ASVS 5.0, GDPR and ZZPL, OWASP CI/CD Top 10, OpenSSF Scorecard, 12-Factor, WCAG 2.2), each with evals and `trigger.json`. The project's rules come first. `init/`: the mechanics of init and new-skill (copies and writing the config).
-- `hooks/`: git-guard (every session, also without a config) and pentest-guard (only `devloop:pentest`).
+- `agents/`: `devloop:implementer`, `critic`, `reviewer-security`, `reviewer-arch`, `judge`, `planner`, `docs-critic`, `researcher` (internet, no files), `note-taker` (only your answers), `pentest`.
+- `skills/`: `start` and `plan` (their `references/documents.md` and `references/planning.md` are the one text about a new project and about a branch plan, for the terminal too); `remember` (a note for the agents); `init` and `new-skill` (the format of a project skill is in `new-skill/references/format.md`); `security-privacy`, `quality-ops` and `code-quality`, general rules with standard IDs (OWASP API Top 10 2023, ASVS 5.0, GDPR and ZZPL, OWASP CI/CD Top 10, OpenSSF Scorecard, 12-Factor, WCAG 2.2), each with evals and `trigger.json`. The project's rules come first. `init/`: the mechanics of init and new-skill (copies and writing the config).
+- `hooks/`: git-guard (every session, also without a config), memory-guard (the agents and subagents, not your own session) and pentest-guard (only `devloop:pentest`).
 - `checks/`: `config.mjs` (the only reader of the config) and the checks `commits`, `actions-pinned`, `migrations`; init copies them into the project's `tools/checks/`, so they work in CI without the plugin.
 - `githooks/`: `commit-msg`, `pre-commit`, `pre-push`; init copies them into the project's `.githooks/`.
 - `ci/`: the GitHub workflows `devloop.yml` (pinned actions, commits, branch name) and `devloop-migrations.yml`; init copies them into `.github/workflows/` if you choose so.
 - `pentest/`: wrappers for curl, ZAP and nuclei; each checks the target before a request.
-- `plan/`: a project from zero, branch plans, open questions and the roadmap. `debate/`: the debate loop script. `terminal/`: the full-screen terminal (Ink). `bin/devloop.mjs`: the command; it runs the built files from `dist/`.
+- `plan/`: a project from zero, branch plans, open questions, the roadmap and the notes. `debate/`: the debate loop script. `terminal/`: the full-screen terminal (Ink). `bin/devloop.mjs`: the command; it runs the built files from `dist/`.
 
 ## Tests
 

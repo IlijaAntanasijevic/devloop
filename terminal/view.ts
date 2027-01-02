@@ -3,6 +3,9 @@ import { clean } from '../debate/events.ts';
 import type { Choosable, FullUi } from '../debate/project.ts';
 import { LATER, marks, sleepUntil } from '../debate/terminal.ts';
 import { Pause } from '../debate/types.ts';
+import type { Memory } from '../plan/memory.ts';
+import { newNote } from '../plan/notes.ts';
+import type { NoteUi } from '../plan/notes.ts';
 import type { ImplementerOutput, Judgement, Limits, Review, State, VerifyResult, Way } from '../debate/types.ts';
 import { markdownLines } from './pages.ts';
 import type { TextLine } from './pages.ts';
@@ -25,6 +28,9 @@ export type Prompt = {
   long?: boolean;
   list?: Choosable[];
   sum?(chosen: number[]): string;
+  // The field for the owner's words starts with this text, and may be sent empty.
+  start?: string;
+  optional?: boolean;
   done(key: string, own?: string): void;
 };
 
@@ -89,6 +95,11 @@ export function runView(away?: Way) {
         view.away = view.later() || (await prompt({ title: 'You go away', question: 'How does the work go on without an answer? A question that blocks still waits for you.', options: [{ key: 'r', label: 'by the recommendation' }, { key: 'o', label: 'leave that part out' }] }, (key): Way => (key === 'r' ? 'recommendation' : 'leave-out')));
       }
       changed();
+    },
+    memory: undefined as Memory | undefined,
+    // The agents go on while the owner writes.
+    async remember() {
+      if (view.memory) await newNote(notes, view.memory);
     },
     togglePause() {
       view.pausing = !view.pausing;
@@ -159,7 +170,7 @@ export function runView(away?: Way) {
             { key: 'o', label: 'other answer', detail: 'in your own words' },
             ...(agent === 'devloop' ? [] : [{ key: 'a', label: 'ask back', detail: `${agent} answers, and this question stays open` }]),
             ...(q.blocks === undefined ? [] : [{ key: 'l', label: 'answer later', detail: q.blocks ? LATER.yes : LATER.no }]),
-            view.state?.planning || !view.state ? { key: 's', label: 'stop', detail: 'what is finished stays saved' } : { key: 's', label: 'stop the debate', detail: 'it cannot be resumed' },
+            view.state?.planning || !view.state || view.state.phase === 'done' ? { key: 's', label: 'stop', detail: 'what is finished stays saved' } : { key: 's', label: 'stop the debate', detail: 'it cannot be resumed' },
           ],
           own: ['o', 'a'],
         },
@@ -218,6 +229,7 @@ export function runView(away?: Way) {
       view.state = state;
       view.limits = deps.limits;
       view.later = deps.questions.later;
+      view.memory = deps.memory;
       return {
         ...deps,
         away: () => view.away,
@@ -231,6 +243,11 @@ export function runView(away?: Way) {
       };
     },
   };
-  return { view, ui };
+  const notes: NoteUi = {
+    ...ui,
+    line: (title, question, o = {}) =>
+      prompt({ title, question, options: [{ key: 'o', label: 'write it' }, { key: 'c', label: 'go back', detail: 'nothing is saved' }], own: ['o'], ...o }, (key, own) => (key === 'o' ? (own ?? '') : null)),
+  };
+  return { view, ui, notes };
 }
 export type View = ReturnType<typeof runView>['view'];

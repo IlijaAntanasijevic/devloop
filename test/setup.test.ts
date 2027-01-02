@@ -9,7 +9,7 @@ import type { State } from '../debate/types.ts';
 import { change, firstChoice, hints, lines, planHints, planJob, firstPlan, changePlan, remember, toState, waitsFor } from '../terminal/setup.ts';
 import type { OpenQuestion } from '../plan/questions.ts';
 import type { Context, Flags } from '../terminal/setup.ts';
-import { configText, markdownLines, memoryText } from '../terminal/pages.ts';
+import { configText, markdownLines } from '../terminal/pages.ts';
 import { phases, summary } from '../terminal/view.ts';
 import { decision, finding, impl, judgement, question, review } from './harness.ts';
 import { write } from './gitrepo.ts';
@@ -201,11 +201,8 @@ describe('text of the screens', () => {
     ]);
   });
 
-  it('memory shows the notes of both folders, config what the project set', () => {
+  it('config shows what the project set', () => {
     const { project } = context();
-    const home = mkdtempSync(join(tmpdir(), 'home-'));
-    write(home, '.devloop/memory/tests.md', 'Always write tests first.');
-    expect(memoryText(project, home)).toMatch(/Your habits[\s\S]*tests\.md[\s\S]*Always write tests first\.[\s\S]*Rules of this project[\s\S]*No notes\./);
     write(project.root, '.claude/devloop.json', '{"debate":{"maxRounds":5}}');
     expect(configText(project)).toMatch(/Set by this project\n\ndebate\.maxRounds: 3\n\n## Defaults\n\nmainBranch: main/);
   });

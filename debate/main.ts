@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { CONFIG_FILE, loadConfig } from '../checks/config.mjs';
 import { PROJECT, QUESTIONS_FILE, closeQuestion, concerns, openQuestions, planWaits, settleFiles } from '../plan/questions.ts';
+import { memoryCommand } from '../plan/memory.ts';
+import { afterDebate } from '../plan/notes.ts';
 import { compareBefore, finalAnswer, planBranchOf } from '../plan/run.ts';
 import { matchSkills } from '../plan/skills.ts';
 import { USAGE, parseCli } from './args.ts';
@@ -11,7 +13,7 @@ import type { Cli } from './args.ts';
 import { commitMessage, runDebate } from './loop.ts';
 import { parsePlan } from './plan.ts';
 import { riskyTopics } from './profile.ts';
-import { branchDir, freshState, git, openProject, planStatePath, projectDir, projectStatePath, readState, unknownProfile, withDeps, writeState } from './project.ts';
+import { branchDir, freshState, git, notesText, openProject, planStatePath, projectDir, projectStatePath, readState, unknownProfile, withDeps, writeState } from './project.ts';
 import type { FullUi, Outcome, Project, RunOptions, Ui } from './project.ts';
 import { nextSteps, renderReport } from './report.ts';
 import { skillNames } from './skills.ts';
@@ -76,6 +78,19 @@ export async function planCheck(path: string): Promise<number> {
   }
 }
 
+export { notesText };
+// `devloop memory [add|edit|remove]`. Returns the exit code.
+export async function memory(argv: string[]): Promise<number> {
+  try {
+    // Outside a git repo there are only the habits.
+    console.log(memoryCommand(await projectDir().catch(() => ''), argv));
+    return 0;
+  } catch (e) {
+    console.error((e as Error).message);
+    return 1;
+  }
+}
+
 // Runs a debate to its end or pause. Exit code 0 done, 1 cannot start, 2 stopped or paused.
 export async function run(p: Project, state: State, o: RunOptions, ui: Ui): Promise<Outcome> {
   const { root, cfg } = p;
@@ -115,6 +130,7 @@ export async function run(p: Project, state: State, o: RunOptions, ui: Ui): Prom
           if (!(e instanceof Stop || e instanceof Pause)) throw e;
           next = `The commit message proposal was skipped: ${e.message}`;
         }
+        next = [next, await afterDebate(p, result, deps, ui)].filter(Boolean).join('\n\n');
       }
       save(result);
       return { code: result.phase === 'done' ? 0 : 2, report: true, text: `Outcome: ${result.phase}${result.stopReason ? ` (${result.stopReason})` : ''}\nReport: ${reportPath}${next ? `\n\n${next}` : ''}` };

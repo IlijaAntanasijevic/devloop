@@ -1,12 +1,13 @@
 // The project a command runs in, and what the agents need from it: git, the config, the saved states and the lists in docs/.
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, globSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { CONFIG_FILE, loadConfig } from '../checks/config.mjs';
 import { mergeConfig } from '../init/init.mjs';
+import { PROJECT_NOTES, listNotes, openMemory } from '../plan/memory.ts';
 import { PROJECT, addQuestion, closeQuestion, nowText, openQuestions, planWaits } from '../plan/questions.ts';
 import type { OpenQuestion } from '../plan/questions.ts';
 import { parseRoadmap } from '../plan/roadmap.ts';
@@ -18,7 +19,7 @@ import { branchBase, changedPaths, workingDiff } from './diff.ts';
 import type { Listener } from './events.ts';
 import { limitsFromText, readLimits } from './limits.ts';
 import { newState } from './loop.ts';
-import { projectText } from './prompts.ts';
+import { NEW_NOTES, notesBlock, projectText } from './prompts.ts';
 import { skillText } from './skills.ts';
 import { AgentError } from './types.ts';
 import type { Deps, Limits, Profile, State, Way } from './types.ts';
@@ -143,6 +144,9 @@ export function freshState(p: Project, pluginRoot: string, planText: string, pla
   return { ...newState(planText, p.branch, { project: projectOf(p, pluginRoot), maxRounds, budgetStepUsd, profile, agents: profiles[profile] }), planPath };
 }
 
+// The notes for a session that devloop starts without a run, like the pentest.
+export const notesText = (root: string) => notesBlock(listNotes(root));
+
 // What a run shows and asks; the plain terminal and the full-screen one both implement it.
 export type Ui = Pick<Deps, 'ask' | 'answer' | 'confirm' | 'log' | 'waitUntil'> & {
   listen(name: string): Omit<Listener, 'limits'>;
@@ -171,26 +175,52 @@ export async function withDeps<T>(p: Project, state: State, o: RunOptions, ui: U
     limits: (info) => (limits = readLimits(info, limits)),
   }));
   const base = () => branchBase(root, cfg.mainBranch);
+  const memory = openMemory(root);
+  // Agents may not change the notes. The hook stops the usual ways, and this finds the rest before the next agent reads them.
+  // One at a time, because two reviewers can end together.
+  let looking: Promise<unknown> = Promise.resolve();
+  const guardNotes = () => {
+    const turn = looking.then(async () => {
+      const changes = calls.signal.aborted ? null : memory.changes();
+      if (!changes) return;
+      const a = await ui.ask(`The notes in memory were changed, and not by devloop. An agent may not do that; or did you edit them yourself?\n\n${changes}`, { r: 'put the old notes back', k: 'keep the change, it is mine' });
+      if (a === 'k') memory.keep();
+      else memory.restore();
+    });
+    looking = turn.catch(() => undefined);
+    return turn;
+  };
   const deps: Deps = {
     async callAgent(req) {
+      await guardNotes();
+      // Nothing about the owner goes to the agent on the internet, and the note-taker has the notes in its task.
+      const notes = req.agent === 'researcher' || req.agent === 'note-taker' ? '' : notesBlock(memory.list());
+      const mark = notes && createHash('sha1').update(notes).digest('hex');
+      const s = Object.values(state.sessions).find((x) => x.id === req.sessionId);
+      // A slash command works only at the start of the prompt.
+      const changed = req.resume && (s?.notes ?? '') !== mark && !req.prompt.startsWith('/');
       try {
-        return await callAgent(req);
+        const reply = await callAgent({ ...req, notes, prompt: changed ? [NEW_NOTES, notes || 'There are no notes now.', req.prompt].join('\n\n') : req.prompt });
+        if (s) s.notes = mark;
+        return reply;
       } catch (e) {
         // Only when the limit came without an event that names its reset.
         const known = [limits.fiveHour, limits.weekly].some((w) => w?.rejected && w.resetsAt > Date.now());
         if (e instanceof AgentError && e.limit && !known) limits = { ...limits, ...limitsFromText(e.message) };
         throw e;
+      } finally {
+        await guardNotes();
       }
     },
     limits: () => limits,
     waitUntil: ui.waitUntil,
     verify: () => runCheck(root, branchDir(root, cfg, state.branch), 'verify', cfg.verify),
-    // New files are part of the diff itself, generated files are left out.
+    // New files are part of the diff itself, generated files are left out, and so are the notes, which every agent has anyway.
     async diff() {
-      return `\`\`\`diff\n${await workingDiff(root, await base(), cfg.debate.diffExclude)}\n\`\`\``;
+      return `\`\`\`diff\n${await workingDiff(root, await base(), [...cfg.debate.diffExclude, `${PROJECT_NOTES}/**`])}\n\`\`\``;
     },
     async changedPaths() {
-      return changedPaths(root, await base());
+      return (await changedPaths(root, await base())).filter((f) => !f.startsWith(`${PROJECT_NOTES}/`));
     },
     skillText: (names) => skillText(root, o.pluginRoot, names),
     ask: ui.ask,
@@ -212,6 +242,7 @@ export async function withDeps<T>(p: Project, state: State, o: RunOptions, ui: U
       answer: (id) => openQuestions(root).find((e) => e.id === id)?.answer ?? '',
       close: (id) => closeQuestion(root, id),
     },
+    memory,
     newId: randomUUID,
     async save(s) {
       save(s);

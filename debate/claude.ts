@@ -26,6 +26,8 @@ const TOOLS = {
   // The only agent on the internet, so it cannot read files.
   researcher: ['WebSearch', 'WebFetch'],
 };
+// These two start in an empty folder: one is on the internet, and the other may see nothing but the owner's answers.
+const OUTSIDE = ['researcher', 'note-taker'];
 
 // A path in a permission rule is a gitignore pattern, and `//` starts an absolute one.
 const literal = (path: string) => path.replace(/[[\]*?]/g, '\\$&');
@@ -54,6 +56,8 @@ export function cliArgs(req: AgentCall, o: CliOptions): string[] {
   const args = ['-p', '--setting-sources', 'project', '--strict-mcp-config', '--plugin-dir', o.pluginDir, '--output-format', 'stream-json', '--verbose', '--model', req.model, '--effort', effortOf(req, o)];
   args.push(...(req.resume ? ['--resume', req.sessionId] : ['--session-id', req.sessionId]));
   if (req.schema) args.push('--json-schema', JSON.stringify(req.schema));
+  // The system prompt reaches a slash command too. Claude keeps the one a session began with, so a resumed session gets changed notes in its prompt (project.ts).
+  if (req.notes) args.push('--append-system-prompt', req.notes);
   if (req.agent === 'command') {
     args.push('--tools', TOOLS.command.join(','), '--permission-mode', 'dontAsk', '--allowedTools', ...COMMAND_ALLOW);
   } else {
@@ -62,6 +66,8 @@ export function cliArgs(req: AgentCall, o: CliOptions): string[] {
       args.push('--tools', TOOLS.implementer.join(','), '--permission-mode', 'acceptEdits', '--allowedTools', 'Bash', '--disallowedTools', ...IMPLEMENTER_DENY);
     } else if (req.agent === 'researcher') {
       args.push('--tools', TOOLS.researcher.join(','), '--permission-mode', 'dontAsk', '--allowedTools', ...TOOLS.researcher);
+    } else if (req.agent === 'note-taker') {
+      args.push('--tools', '', '--permission-mode', 'dontAsk');
     } else {
       // The same tools as in the agent's frontmatter, and the implementer before the debate; nothing else is approved.
       args.push('--tools', READ.join(','), '--permission-mode', 'dontAsk');
@@ -107,7 +113,7 @@ export function parseReply({ result: r, sessionStarted, noise, context, exitCode
   return { output: r.structured_output, text: r.result ?? '', costUsd: r.total_cost_usd ?? 0, run };
 }
 
-// An empty folder, so that not even a CLAUDE.md tells the researcher what the project is about. The same one for a session, or it could not be resumed.
+// An empty folder, so that not even a CLAUDE.md tells the agent what the project is about. The same one for a session, or it could not be resumed.
 function outside(sessionId: string): string {
   const dir = join(tmpdir(), `devloop-${sessionId}`);
   mkdirSync(dir, { recursive: true });
@@ -119,7 +125,7 @@ export function callClaude(root: string, o: CliOptions, on: (name: string) => Li
     new Promise((resolve, reject) => {
       // The prompt goes through stdin: skills and diff are too long for an argument.
       const listener = on(req.name);
-      const child = spawn('claude', cliArgs(req, o), { cwd: req.agent === 'researcher' ? outside(req.sessionId) : root, signal: o.signal, stdio: ['pipe', 'pipe', listener.stderr ? 'pipe' : 'inherit'] });
+      const child = spawn('claude', cliArgs(req, o), { cwd: OUTSIDE.includes(req.agent) ? outside(req.sessionId) : root, signal: o.signal, stdio: ['pipe', 'pipe', listener.stderr ? 'pipe' : 'inherit'] });
       const events = eventReader(root, listener);
       child.stderr?.setEncoding('utf8').on('data', (d: string) => listener.stderr!(d));
       child.stdout!.setEncoding('utf8').on('data', (d: string) => events.feed(d));

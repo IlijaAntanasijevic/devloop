@@ -175,7 +175,7 @@ export async function call<T>(c: Ctx, agent: AgentName | 'command', key: string,
   const s = session(c, key);
   const { phase, round } = c.state;
   const name = agent === 'command' ? prompt : agent;
-  const { model, effort } = c.state.agents[agent]!;
+  const { model, effort } = c.state.agents[agent] ?? c.state.agents.judge;
   const book = (costUsd: number, run?: RunStats) => {
     if (run) {
       const before = s.tokens;
@@ -187,9 +187,9 @@ export async function call<T>(c: Ctx, agent: AgentName | 'command', key: string,
     }
     s.costUsd = Math.max(s.costUsd, costUsd);
   };
-  // Owner answers this session has not seen yet go to every agent. A slash command takes no extra text, and nothing about the project may reach the researcher, who is on the internet.
+  // Owner answers this session has not seen yet go to every agent. A slash command takes no extra text, nothing about the project may reach the researcher, who is on the internet, and the note-taker has them in its task.
   const seen = c.state.answers.length;
-  const told = agent !== 'command' && agent !== 'researcher';
+  const told = agent !== 'command' && agent !== 'researcher' && agent !== 'note-taker';
   if (told) prompt = P.join(prompt, P.ownerBlock(c.state.answers.slice(s.answers ?? 0)));
   for (;;) {
     // Asked before the call, so a stop never throws away an answer already paid for.

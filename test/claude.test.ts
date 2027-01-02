@@ -76,6 +76,14 @@ describe('cliArgs', () => {
     expect(args('planner', { sources: [{ path: '/n.md' }] })).not.toContain('--disallowedTools');
   });
 
+  it('the notes are in the system prompt, also of a slash command; the note-taker has no tools', () => {
+    for (const x of [args('critic', { notes: 'NOTES' }), args('implementer', { notes: 'NOTES', resume: true }), args('command', { notes: 'NOTES' })]) expect(after(x, '--append-system-prompt')).toBe('NOTES');
+    expect(args('critic', { notes: '' })).not.toContain('--append-system-prompt');
+    const taker = args('note-taker', { model: 'opus', effort: 'high' });
+    expect([after(taker, '--tools'), after(taker, '--permission-mode')]).toEqual(['', 'dontAsk']);
+    expect(taker).not.toContain('--allowedTools');
+  });
+
   it('the researcher has the web and no files', () => {
     const a = args('researcher', { model: 'opus', effort: 'high' });
     expect(after(a, '--agent')).toBe('devloop:researcher');

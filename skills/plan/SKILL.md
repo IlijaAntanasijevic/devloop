@@ -20,14 +20,17 @@ What a plan is, what counts as a question and how a postponed one is written dow
 
 ## Steps
 
-1. **Config.** Read the values:
+1. **Config and notes.** Read the values:
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/checks/config.mjs" docs
    node "${CLAUDE_PLUGIN_ROOT}/checks/config.mjs" plan
    node "${CLAUDE_PLUGIN_ROOT}/checks/config.mjs" language
    node "${CLAUDE_PLUGIN_ROOT}/checks/config.mjs" git.branch
+   node "${CLAUDE_PLUGIN_ROOT}/bin/devloop.mjs" memory
    ```
+
+   The last one prints the owner's notes. The notes hold for everything you write and ask here: an answer of the owner in this session wins over a note, and a rule of the project over a habit. Do not ask about what a note already settles. When a note contradicts a rule file of the project, ask.
 
    If a language is empty, ask for both (questions, documents) and save them with `node "${CLAUDE_PLUGIN_ROOT}/bin/devloop.mjs" config merge`.
 2. **Branch.** In the roadmap (`docs.roadmap`) a `## ` heading is a phase, and a branch is its name in backticks at the start of a table row or a list item. Offer the first branch without a file in `docs/plans/`, the ones after it, and a task the owner describes. For a described task propose a name that matches `git.branch`. If the plan exists, ask whether to change it.
