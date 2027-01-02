@@ -66,7 +66,7 @@ export function phases(s: State): { label: string; mark: Mark }[] {
   // Within a round the critic comes after verify.
   if (s.phase === 'late') return marked(['Late answer', 'Critique'], log?.verify ? 1 : 0);
   const at = { planning: 0, implementation: log?.verify ? 1 : 0, review: 2, tools: 3, done: 4, stopped: -1 }[s.phase];
-  return marked(['Implement', 'Critique', 'Review', 'Checks'], at);
+  return marked(['Implement', 'Critique', 'Review', ...(s.mvp ? [] : ['Checks'])], at);
 }
 
 // `away` is what the owner chose before the start: how the work goes on without them.

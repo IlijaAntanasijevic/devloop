@@ -1,21 +1,23 @@
 // The documents of a project: which files a step may write, what the owner reads before a yes, and what goes on the disk.
-import { existsSync, globSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, globSync, readFileSync, realpathSync } from 'node:fs';
+import { join, normalize, sep } from 'node:path';
 import { diff } from 'node:util';
 import { parsePlan } from '../debate/plan.ts';
 import type { Project } from '../debate/project.ts';
-import { BUSINESS, START_FILES, projectSkills } from '../debate/project.ts';
-import type { DocumentsWork, Question } from '../debate/types.ts';
+import { BUSINESS, SECURITY, START_FILES, projectSkills } from '../debate/project.ts';
+import { MAY_WAIT } from '../debate/schemas.ts';
+import type { DocumentsWork, Postponed, Question } from '../debate/types.ts';
 import { bodyOf } from './file.ts';
+import { PROJECT_NOTES } from './memory.ts';
 import type { RuleEdit, Rules } from './planning.ts';
-import { PLANS_DIR, PROJECT, isOpenIn, openMark, planPath } from './questions.ts';
+import { PLANS_DIR, PROJECT, QUESTIONS_FILE, isOpenIn, openMark, planPath } from './questions.ts';
 import type { OpenQuestion } from './questions.ts';
-import { parseRoadmap } from './roadmap.ts';
+import { NOT_NOW, addNotNow, dropNotNow, notNow, parseRoadmap, plannedReviews } from './roadmap.ts';
 import { AREA, INDEX, RECORDS, addRecords, addToIndex, reader, replaceOnce } from './rules.ts';
 
 export type Page = { lang: string; title: string; css: string; body: string; script: string };
 // `changes` are exact edits of documents the owner already accepted; `needs` says which branches rest on an open question.
-export type Documents = { files: { path: string; text: string }[]; changes: RuleEdit[]; records: Rules['records']; needs: { id: string; branches: string[] }[]; page?: Page; questions: Question[] } & Partial<Idea>;
+export type Documents = { files: { path: string; text: string }[]; changes: RuleEdit[]; records: Rules['records']; needs: { id: string; branches: string[] }[]; page?: Page; later?: Postponed[]; questions: Question[] } & Partial<Idea>;
 // Only for a change of the idea: open questions it settles, and what changes in the code of a branch that is not merged.
 type Idea = { closes: string[]; code: string[]; sensitive: boolean };
 export type DocStep = 'business' | 'rules' | 'architecture' | 'design' | 'protections' | 'roadmap' | 'corrections' | 'change' | 'start' | 'skills' | 'idea';
@@ -23,7 +25,6 @@ export type DocStep = 'business' | 'rules' | 'architecture' | 'design' | 'protec
 const ARCHITECTURE = 'docs/ARCHITECTURE.md';
 const DESIGN = 'docs/DESIGN.md';
 export const DESIGN_PAGE = 'docs/design.html';
-const SECURITY = 'docs/SECURITY.md';
 
 // A line that is the agent's idea and not the owner's words carries it until the owner accepts the text.
 export const PROPOSAL = '[proposal]';
@@ -65,6 +66,19 @@ export function skillProblem({ name, text }: { name: string; text: string }): st
   return text.split('\n').length > MAX_SKILL_LINES ? `${name} has more than ${MAX_SKILL_LINES} lines.` : null;
 }
 
+// The minimum of a first version. It is here and not only in the instructions, so an agent cannot talk the owner out of it.
+// shortcut: words, so it also refuses harmless things like "sign-in with Google"; the owner can still leave those out in their own words.
+const MINIMUM = /\bauth(entication|orization|n|z)?\b|\b(log|sign)[- ]?(in|up|on)\b|password|permission|access control|\broles?\b|isolat|tenan|other users'? data|secret|credential|api keys?|\.env\b|\btests?\b|testing|\blint|\bbuild\b|\bci\b|code review|reviewer/i;
+export const minimumProblem = (x: Pick<Postponed, 'what'> & Partial<Postponed>): string | null =>
+  (x.area && x.area !== MAY_WAIT) || [x.what, x.inEnglish].some((t) => t && MINIMUM.test(t))
+    ? `"${x.what}" touches the minimum of a first version (sign-in and permissions, separate data, secrets, build and tests, review), so it cannot wait. Take it out of \`later\` and keep it in the documents.`
+    : null;
+
+// Any other document of the project, by a path an agent gave: no way out of the project, and nothing only the script writes.
+const isOther = ({ root }: Place, path: string) =>
+  path.endsWith('.md') && normalize(path) === path && path !== QUESTIONS_FILE && !path.startsWith(`${PROJECT_NOTES}/`) && !path.startsWith(`${PLANS_DIR}/`) &&
+  !/(^|\/)(node_modules|\.git)\//.test(path) && existsSync(join(root, path)) && realpathSync(join(root, path)).startsWith(realpathSync(root) + sep);
+
 // What is there now. A plan counts until its debate starts, because after that the code follows it.
 export function documentsOf(p: Place): string[] {
   const { docs } = p.cfg;
@@ -81,7 +95,9 @@ export const POLICY = '<meta http-equiv="Content-Security-Policy" content="defau
 export const pageHtml = (x: Page, clickable: boolean) =>
   `<!doctype html>\n<html lang="${escape(x.lang)}">\n<head>\n<meta charset="utf-8">\n${POLICY}${clickable ? "; script-src 'unsafe-inline'" : ''}">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${escape(x.title)}</title>\n<style>\n${x.css}\n</style>\n</head>\n<body>\n${x.body}\n${clickable && x.script ? `<script>\n${x.script}\n</script>\n` : ''}</body>\n</html>\n`;
 
-type Options = Pick<DocumentsWork, 'small' | 'design' | 'unmerged'>;
+type Options = Pick<DocumentsWork, 'small' | 'design' | 'unmerged' | 'later' | 'back'>;
+
+const readText = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : '');
 
 // The new text of every file the step changes. Throws with a message for the planner when something cannot be used.
 export function applyDocuments(p: Place, step: DocStep, out: Documents, o: Options): Map<string, string> {
@@ -106,11 +122,25 @@ export function applyDocuments(p: Place, step: DocStep, out: Documents, o: Optio
   // The branch that is built but not merged follows its plan too.
   const known = step === 'skills' ? projectSkills(p).map(skillPath) : [...documentsOf(p), ...(o.unmerged && existsSync(join(p.root, planPath(o.unmerged))) ? [planPath(o.unmerged)] : [])];
   for (const e of out.changes) {
-    if (!known.includes(e.file) && !files.has(e.file)) throw new Error(`"${e.file}" is not an accepted document. These are: ${known.join(', ')}.`);
+    if (!known.includes(e.file) && !files.has(e.file) && (step === 'skills' || !isOther(p, e.file))) throw new Error(`"${e.file}" is not an accepted document. These are: ${known.join(', ')}.`);
     const text = read(e.file)!;
     if (!e.old && !e.new.trim()) throw new Error(`The change in ${e.file} is empty.`);
     files.set(e.file, e.old ? replaceOnce(e.file, text, e) : `${text.trimEnd()}\n${e.new.trim()}\n`);
   }
+  const { roadmap } = p.cfg.docs;
+  const before = readText(join(p.root, roadmap));
+  if (step === 'roadmap' && files.has(roadmap)) {
+    const text = files.get(roadmap)!;
+    if (text.split('\n').some((l) => l.trim() === NOT_NOW)) throw new Error(`The script writes the section "${NOT_NOW}" into ${roadmap}; leave it out.`);
+    const planned = plannedReviews(text);
+    const wrong = planned.find((x, i) => !branchesIn(p, files).includes(x.branch) || planned.findIndex((y) => y.phase === x.phase) !== i);
+    if (wrong) throw new Error(`"Review after \`${wrong.branch}\`" in ${roadmap} needs a branch of the roadmap, and a phase has at most one such line.`);
+    files.set(roadmap, addNotNow(text, [...notNow(before), ...(o.later ?? []), ...(out.later ?? [])]));
+  }
+  if (step === 'idea' && o.back?.length && before) files.set(roadmap, dropNotNow(read(roadmap)!, o.back));
+  const waits = [...(out.later ?? []), ...(out.later ? [] : notNow(files.get(roadmap) ?? '').filter((x) => !notNow(before).some((y) => y.what === x.what)))];
+  const refused = waits.map(minimumProblem).find((x) => x);
+  if (refused) throw new Error(refused);
   if (step === 'design') {
     if (!out.page?.body.trim()) throw new Error('`page.body` is empty; return the whole page.');
     if (o.design !== 'clickable' && out.page.script.trim()) throw new Error('This page is static, so `page.script` must be empty.');

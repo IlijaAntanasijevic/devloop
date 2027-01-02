@@ -1,21 +1,25 @@
 // Debate loop for one feature branch: `devloop debate [options] <plan.md>` from inside the project.
-import { writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { CONFIG_FILE, loadConfig } from '../checks/config.mjs';
-import { PROJECT, QUESTIONS_FILE, closeQuestion, concerns, openQuestions, planWaits, settleFiles } from '../plan/questions.ts';
+import { PROJECT, QUESTIONS_FILE, closeQuestion, concerns, openQuestions, planPath, planWaits, settleFiles } from '../plan/questions.ts';
 import { memoryCommand } from '../plan/memory.ts';
+import { isShort, markShort } from '../plan/file.ts';
 import { afterDebate } from '../plan/notes.ts';
+import { goesOver } from '../plan/roadmap.ts';
 import { compareBefore, finalAnswer, planBranchOf } from '../plan/run.ts';
 import { matchSkills } from '../plan/skills.ts';
 import { USAGE, parseCli } from './args.ts';
 import type { Cli } from './args.ts';
-import { commitMessage, runDebate } from './loop.ts';
+import { branchBase, changedCounts } from './diff.ts';
+import { commitMessage, runDebate, startFull } from './loop.ts';
 import { parsePlan } from './plan.ts';
 import { riskyTopics } from './profile.ts';
-import { branchDir, freshState, git, notesText, openProject, planStatePath, projectDir, projectStatePath, readState, unknownProfile, withDeps, writeState } from './project.ts';
+import { branchDir, freshState, git, notesText, isShortByDefault, openProject, planStatePath, projectDir, projectStatePath, readRoadmap, readState, unknownProfile, withDeps, writeState } from './project.ts';
 import type { FullUi, Outcome, Project, RunOptions, Ui } from './project.ts';
 import { nextSteps, renderReport } from './report.ts';
+import { afterReview } from './review.ts';
 import { skillNames } from './skills.ts';
 import { renderStats } from './stats.ts';
 import { terminal } from './terminal.ts';
@@ -130,7 +134,15 @@ export async function run(p: Project, state: State, o: RunOptions, ui: Ui): Prom
           if (!(e instanceof Stop || e instanceof Pause)) throw e;
           next = `The commit message proposal was skipped: ${e.message}`;
         }
-        next = [next, await afterDebate(p, result, deps, ui)].filter(Boolean).join('\n\n');
+        // In the plan, so that it is in git with the code.
+        const over = state.mvp ? [] : goesOver(readRoadmap(root, cfg), state.branch).map(planPath);
+        for (const path of [...(state.planPath ? [state.planPath] : []), ...over].map((f) => join(root, f)).filter((f) => existsSync(f))) {
+          const text = readFileSync(path, 'utf8');
+          const now = markShort(text, !!state.mvp);
+          if (now !== text) writeFileSync(path, now);
+        }
+        const look = await afterReview(p, result).catch((e: Error) => `The review points could not be counted: ${e.message}`);
+        next = [look, next, await afterDebate(p, result, deps, ui)].filter(Boolean).join('\n\n');
       }
       save(result);
       return { code: result.phase === 'done' ? 0 : 2, report: true, text: `Outcome: ${result.phase}${result.stopReason ? ` (${result.stopReason})` : ''}\nReport: ${reportPath}${next ? `\n\n${next}` : ''}` };
@@ -142,6 +154,23 @@ export async function run(p: Project, state: State, o: RunOptions, ui: Ui): Prom
   // A late answer is a small change, so the skills wait for the next whole debate.
   const skills = outcome.code || state.late || !('pick' in ui) ? '' : await matchSkills(p, state.branch, o, ui as FullUi);
   return skills ? { ...outcome, text: `${outcome.text}\n\n${skills}` } : outcome;
+}
+
+// A branch that had only the short debate, by its saved state, or on another computer by the line in its plan.
+export function canFinish({ root, branch, saved, problem }: Project): boolean {
+  if (problem) return false;
+  if (saved) return saved.phase === 'done' && !!saved.mvp;
+  const path = join(root, planPath(branch));
+  return existsSync(path) && isShort(readFileSync(path, 'utf8'));
+}
+
+// The steps the short debate skipped, on the code as it is now.
+export async function finishReview(p: Project, o: RunOptions, ui: Ui): Promise<Outcome> {
+  const { root, cfg, branch } = p;
+  if (!(await changedCounts(root, await branchBase(root, cfg.mainBranch), cfg.debate.diffExclude)).length) return { code: 0, text: `${branch} has no changes against ${cfg.mainBranch} any more, so there is nothing to review here. For merged code choose "Go on from the MVP" on the first screen.` };
+  const path = planPath(branch);
+  const state = p.saved ?? freshState(p, o.pluginRoot, readFileSync(join(root, path), 'utf8'), path, cfg.debate.profile, false);
+  return run(p, startFull(state, cfg.debate.maxRounds), o, ui);
 }
 
 // The options, or an exit code when there is nothing to run.
@@ -174,7 +203,7 @@ export async function debate(argv: string[], pluginRoot: string): Promise<number
   const planPath = resolve(process.cwd(), cli.plan);
   const planText = await readFile(planPath, 'utf8');
   parsePlan(planText, p.cfg.plan);
-  const fresh = (profile: string) => freshState(p, pluginRoot, planText, relative(p.root, planPath), profile);
+  const fresh = (profile: string, mvp?: boolean) => freshState(p, pluginRoot, planText, relative(p.root, planPath), profile, mvp);
 
   const term = terminal(process.stdin, process.stdout);
   if (effort) term.log(`Effort: ${effort} for every agent (--effort).`);
@@ -184,12 +213,14 @@ export async function debate(argv: string[], pluginRoot: string): Promise<number
   let state: State;
   if (saved && (await term.ask(`There is a started debate on branch ${p.branch} (phase ${saved.phase}, round ${saved.round}).`, { r: 'resume', f: 'start fresh' })) === 'r') {
     // The defaults fill what a state from an older devloop does not have; --profile changes the rest of a resumed debate.
-    state = { ...fresh(configured), ...saved };
+    state = { ...fresh(configured, !!saved.mvp), ...saved };
     if (profileArg) Object.assign(state, { profile: profileArg, agents: structuredClone(profiles[profileArg]), switched: undefined });
   } else {
-    const risky = profileArg || configured === 'max' ? [] : riskyTopics(planText);
+    const topics = riskyTopics(planText);
+    const risky = profileArg || configured === 'max' ? [] : topics;
+    const short = isShortByDefault(p) && !(topics.length && (await term.ask(`This project is an MVP, so its debates are short. The plan touches ${topics.join(', ')}, and the full debate is suggested for that.`, { f: 'full debate', k: 'keep the short one' })) === 'f');
     const max = risky.length > 0 && (await term.ask(`The plan touches ${risky.join(', ')}. The Max profile is suggested for that.`, { m: 'use max', k: `keep ${configured}` })) === 'm';
-    state = fresh(max ? 'max' : configured);
+    state = fresh(max ? 'max' : configured, short);
   }
   term.log(`Profile: ${state.profile}. ${Object.entries(state.agents).map(([name, a]) => `${name} ${a.model} ${a.effort}`).join(', ')}.`);
 

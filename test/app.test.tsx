@@ -12,7 +12,7 @@ import type { Outcome, Project, Ui } from '../debate/project.ts';
 import type { Deps, State } from '../debate/types.ts';
 import { App } from '../terminal/app.tsx';
 import type { AppProps } from '../terminal/app.tsx';
-import { toState } from '../terminal/setup.ts';
+import { firstChoice, toState } from '../terminal/setup.ts';
 import type { Choice, Context } from '../terminal/setup.ts';
 import { listNotes, openMemory } from '../plan/memory.ts';
 import type { OpenQuestion } from '../plan/questions.ts';
@@ -32,7 +32,7 @@ function context(o: Partial<Project> = {}, flags = {}): Context {
 
 const never = () => new Promise<never>(() => {});
 type Start = (context: Context, choice: Choice, ui: Ui) => Promise<Outcome>;
-type Jobs = Partial<Pick<AppProps, 'startPlan' | 'startAnswer' | 'startProject' | 'startIdea' | 'startStep' | 'setLater'>>;
+type Jobs = Partial<Pick<AppProps, 'startPlan' | 'startAnswer' | 'startProject' | 'startIdea' | 'startStep' | 'startFinish' | 'startMvp' | 'setLater'>>;
 function open(o: { context?: Context; plan?: string; start?: Start; columns?: number; rows?: number } & Jobs = {}) {
   const first = o.context ?? context();
   const starts: Choice[] = [];
@@ -40,7 +40,7 @@ function open(o: { context?: Context; plan?: string; start?: Start; columns?: nu
     <App first={first} plan={o.plan} load={async () => first} start={(c, choice, ui) => {
       starts.push(choice);
       return o.start?.(c, choice, ui) ?? new Promise(() => {});
-    }} startPlan={o.startPlan ?? never} startAnswer={o.startAnswer ?? never} startProject={o.startProject ?? never} startIdea={o.startIdea ?? never} startStep={o.startStep ?? never} setLater={o.setLater ?? never} />,
+    }} startPlan={o.startPlan ?? never} startAnswer={o.startAnswer ?? never} startProject={o.startProject ?? never} startIdea={o.startIdea ?? never} startStep={o.startStep ?? never} startFinish={o.startFinish ?? never} startMvp={o.startMvp ?? never} setLater={o.setLater ?? never} />,
   );
   const size = (columns: number, rows: number) => {
     Object.defineProperty(app.stdout, 'columns', { value: columns, configurable: true });
@@ -341,7 +341,7 @@ describe('settings', () => {
     await a.press();
     expect(a.screen()).toContain('docs/plans/old.md');
     // Profile, then the effort of the implementer.
-    await a.press(KEY.down, KEY.left);
+    await a.press(KEY.down, KEY.down, KEY.left);
     expect(a.screen()).toMatch(/profile +‹economy›/);
     await a.press(KEY.down, KEY.tab, KEY.right);
     expect(a.screen()).toMatch(/implementer +sonnet +‹high›/);
@@ -355,7 +355,7 @@ describe('settings', () => {
 
   it('keeps the choice while the help is open', async () => {
     const a = open({ plan: 'docs/plans/old.md' });
-    await a.press(KEY.down, KEY.right, '?', KEY.esc);
+    await a.press(KEY.down, KEY.down, KEY.right, '?', KEY.esc);
     expect(a.screen()).toMatch(/profile +max/);
   });
 });
@@ -609,5 +609,39 @@ describe('memory', () => {
     expect(listNotes(c.project.root)).toHaveLength(5);
     await a.press(' ', KEY.enter);
     expect(listNotes(c.project.root)).toHaveLength(4);
+  });
+});
+
+describe('code to look at and a first version', () => {
+  it('a point opens its guide, and r takes it off the list', async () => {
+    const c = context();
+    const point = { branch: 'feat/a', date: '2027-01-02', why: ['The first change of payments'], topics: ['payments'], covers: ['feat/a'], files: [{ path: 'src/pay.ts', lines: 90, topic: 'payments' }], more: 0, minutes: 5, watch: ['Payments: charge once.'], rejected: [] };
+    mkdirSync(join(c.project.root, '.debate'), { recursive: true });
+    writeFileSync(join(c.project.root, '.debate/reviews.json'), JSON.stringify({ unseen: { 'feat/a': point.files }, looked: {}, points: [point] }));
+    const a = open({ context: c });
+    await a.press();
+    expect(a.screen()).toContain('Code to look at (1)');
+    await a.press(KEY.down, KEY.enter);
+    expect(a.screen()).toMatch(/feat\/a, about 5 minutes[\s\S]*The first change of payments/);
+    await a.press(KEY.enter);
+    expect(a.screen()).toContain('1. src/pay.ts (90 lines, payments)');
+    await a.press('r');
+    expect(a.screen()).not.toContain('Code to look at');
+  });
+
+  it('after a short debate the first screen offers the rest, and the settings switch it off for one debate', async () => {
+    const c = context();
+    c.project.cfg = { ...c.project.cfg, mvp: true };
+    const saved = { ...toState(c, { ...firstChoice(c) }, '/plug'), phase: 'done' as const };
+    const a = open({ context: { ...c, project: { ...c.project, saved } } });
+    await a.press();
+    expect(a.screen()).toMatch(/Finish the review[\s\S]*New debate[\s\S]*Go on from the MVP/);
+    const b = open({ context: c, plan: 'docs/plans/old.md' });
+    await b.press();
+    expect(b.screen()).not.toContain('reviewer-arch');
+    await b.press(KEY.down, KEY.right);
+    expect(b.screen()).toContain('reviewer-arch');
+    await b.press(KEY.enter, KEY.enter);
+    expect(b.starts[0].mvp).toBe(false);
   });
 });

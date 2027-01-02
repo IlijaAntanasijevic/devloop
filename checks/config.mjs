@@ -15,6 +15,8 @@ export const CONFIG_FILE = '.claude/devloop.json';
 
 export const DEFAULTS = {
   mainBranch: 'main',
+  // A first version: shorter debates by default, and planning proposes what can wait.
+  mvp: false,
   verify: '',
   check: '',
   docs: { rules: [], protections: '', adr: '', locked: [], roadmap: 'ROADMAP.md' },
@@ -71,6 +73,19 @@ export const DEFAULTS = {
     dir: '.debate',
     // Generated files left out of the diff the agents get.
     diffExclude: ['**/package-lock.json', '**/yarn.lock', '**/pnpm-lock.yaml', '**/packages.lock.json', '**/Migrations/*.Designer.cs', '**/*ModelSnapshot.cs', '**/routeTree.gen.ts'],
+  },
+  // When a person should look at the code. `lines` of code since the last look, without tests and documents; `rejected` findings in one branch.
+  // `topics`: regexes for paths, without regard to case. No bare `session`: many products have sessions of another kind. The first change of each is announced once; an empty one turns it off.
+  review: {
+    lines: 3000,
+    rejected: 5,
+    topics: {
+      'sign-in': 'auth(?!or)|log-?in|sign-?(in|up|out)|password|permission|(^|[/_.-])roles?([/_.-]|$)|(access|refresh|reset)[-_]?token|jwt|2fa|mfa',
+      payments: 'payment|billing|invoice|checkout|refund|payout|subscription|stripe|paypal',
+      'the data model': 'migrations?/|\\.sql$|(^|/)schema\\.|\\.prisma$|(^|/)(entities|models?)/|dbcontext',
+      'the public API': 'openapi|swagger|controllers?/|endpoints?/|(^|[/.])api/|routers?/|\\.graphql$|\\.proto$',
+      deployment: '(^|/)(dockerfile|caddyfile|procfile)|(^|/)compose[^/]*\\.ya?ml$|(^|/)deploy(ment)?/|\\.github/workflows/|k8s/|helm/|terraform|\\.tf$|nginx',
+    },
   },
   git: {
     commitTypes: ['feat', 'fix', 'chore', 'docs', 'refactor', 'test', 'perf', 'build', 'ci', 'revert'],

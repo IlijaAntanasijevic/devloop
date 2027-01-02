@@ -37,7 +37,8 @@ What each document holds, what counts as a question and how an open one is writt
    Save them with `node "${CLAUDE_PLUGIN_ROOT}/bin/devloop.mjs" config merge`.
 2. **Tell.** The owner tells everything they know, in any order, and names files or the folder of an old project. Of a large old project show the folders with the number of files and let the owner choose what is read. Ask for each file whether to copy it into `docs/input/`; everybody with access to the repo can read it there.
 3. **Check.** Say what you understood, what contradicts itself and what is missing. Go on when the owner says it is right.
-4. **Business**: `docs/BUSINESS.md`, then the **rules**: `docs/rules/<area>.md` for all areas together, and the index `docs/RULES.md` with one line per area: `- [area](rules/area.md)`.
+4. **First version?** Ask whether this is an MVP, and save the answer with `config merge` as `{"mvp": true}` or `{"mvp": false}`. If it is, show in each step from the rules to the roadmap what can wait before you write its document, by the section "A first version" of the reference, and let the owner decide about each one. Collect them for the roadmap.
+   **Business**: `docs/BUSINESS.md`, then the **rules**: `docs/rules/<area>.md` for all areas together, and the index `docs/RULES.md` with one line per area: `- [area](rules/area.md)`.
 5. **Architecture**: `docs/ARCHITECTURE.md` and a record in `docs/adr/` for each big choice.
 6. **Design**, if there are screens: ask whether the page is static, a clickable prototype, or skipped. `docs/DESIGN.md` and `docs/design.html`, which loads nothing from outside and starts with a Content-Security-Policy that forbids it.
 7. **Protections**: `docs/SECURITY.md`, or the file from `docs.protections`.

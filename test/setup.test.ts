@@ -29,7 +29,7 @@ const value = (c: Context, x: ReturnType<typeof firstChoice>, field: string) => 
 describe('settings before a run', () => {
   it('start from the config, with the plan named after the branch', () => {
     const c = context();
-    expect(firstChoice(c)).toEqual({ resume: false, plan: 'docs/plans/feat/a-b.md', profile: 'balanced', agents: profiles.balanced, budgetStepUsd: 30, showCost: false, keepAwake: true, away: '' });
+    expect(firstChoice(c)).toEqual({ resume: false, plan: 'docs/plans/feat/a-b.md', profile: 'balanced', agents: profiles.balanced, budgetStepUsd: 30, showCost: false, keepAwake: true, away: '', mvp: false });
     expect(firstChoice(c, false, 'new.md').plan).toBe('new.md');
   });
 

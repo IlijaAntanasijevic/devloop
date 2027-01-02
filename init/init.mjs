@@ -87,14 +87,16 @@ export function validate(patch, base = DEFAULTS, path = '') {
   if (!isObject(patch)) throw new Error(`${path || 'config'}: expected an object`);
   for (const [k, v] of Object.entries(patch)) {
     const at = path ? `${path}.${k}` : k;
-    if (!Object.hasOwn(base, k)) throw new Error(`${at}: unknown key`);
-    const def = base[k];
+    // A project can add topics of its own.
+    const topic = path === 'review.topics';
+    if (!topic && !Object.hasOwn(base, k)) throw new Error(`${at}: unknown key`);
+    const def = topic ? '' : base[k];
     if (at === 'skills.byPath') checkByPath(v, at);
     else if (isObject(def)) validate(v, def, at);
     else if (Array.isArray(def)) {
       if (!Array.isArray(v) || !v.every((s) => typeof s === 'string')) throw new Error(`${at}: expected an array of strings`);
     } else if (typeof v !== typeof def) throw new Error(`${at}: expected a ${typeof def}`);
-    if (at === 'git.branch') compile(v, at);
+    if (at === 'git.branch' || topic) compile(v, at);
     if (at === 'questions.later' && !['', 'recommendation', 'leave-out'].includes(v)) throw new Error(`${at}: expected "", "recommendation" or "leave-out"`);
   }
 }

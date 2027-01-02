@@ -11,10 +11,12 @@ import type {
   AgentName, CommitOutput, Deps, Finding, ImplementerOutput, Judgement, LateAnswer, Limits, Pending, Phase, Profile, Question, Review, RoundLog, RunStats, State, Tokens, Way,
 } from './types.ts';
 
-type Start = { project?: string; maxRounds?: number; budgetStepUsd?: number; profile?: string; agents?: Profile };
+type Start = { project?: string; mvp?: boolean; maxRounds?: number; budgetStepUsd?: number; profile?: string; agents?: Profile };
 
 // No new agent call above this share of a usage limit.
 const LIMIT_PERCENT = 90;
+// Rounds of a short debate before the owner decides.
+const MVP_ROUNDS = 2;
 // The limit is not always open again in the second the CLI names.
 const RESET_MARGIN_MS = 30_000;
 const RETRY_MS = 15 * 60_000;
@@ -22,8 +24,9 @@ const RETRY_MS = 15 * 60_000;
 const SWITCH_AFTER_ROUND = 2;
 
 export function newState(plan: string, branch: string, o: Start = {}): State {
-  const { maxRounds = DEFAULTS.debate.maxRounds, budgetStepUsd = DEFAULTS.debate.budgetStepUsd, project = '', profile = 'max', agents = DEFAULTS.debate.profiles.max } = o;
-  return { plan, project, maxRounds, budgetStepUsd, profile, agents: structuredClone(agents), branch, phase: 'implementation', round: 1, sessions: {}, rounds: [], calls: [], owner: [], answers: [], nextBudgetAskUsd: budgetStepUsd };
+  const { mvp = false, budgetStepUsd = DEFAULTS.debate.budgetStepUsd, project = '', profile = 'max', agents = DEFAULTS.debate.profiles.max } = o;
+  const maxRounds = Math.min(o.maxRounds ?? DEFAULTS.debate.maxRounds, mvp ? MVP_ROUNDS : Infinity);
+  return { plan, project, ...(mvp && { mvp }), maxRounds, budgetStepUsd, profile, agents: structuredClone(agents), branch, phase: 'implementation', round: 1, sessions: {}, rounds: [], calls: [], owner: [], answers: [], nextBudgetAskUsd: budgetStepUsd };
 }
 
 export const totalCost = (s: State) => Object.values(s.sessions).reduce((sum, x) => sum + x.costUsd, 0);
@@ -35,6 +38,9 @@ const REVIEW_STEPS: (keyof RoundLog)[] = ['security', 'arch'];
 const REVIEW_FIX_STEPS: (keyof RoundLog)[] = ['security', 'arch', 'implementer', 'verify', 'judge'];
 const TOOLS_STEPS: (keyof RoundLog)[] = ['codeReview', 'securityReview', 'implementer', 'verify'];
 const TOOLS_NEXT_STEPS: (keyof RoundLog)[] = ['implementer', 'verify'];
+// The short debate. The steps are fixed here and not in the config, so the minimum cannot be turned off: verify, the critic and the security reviewer.
+const MVP_REVIEW_STEPS: (keyof RoundLog)[] = ['security'];
+const MVP_FIX_STEPS: (keyof RoundLog)[] = ['security', 'implementer', 'verify'];
 const STEP_KEYS = [...new Set([...IMPLEMENTATION_STEPS, ...REVIEW_FIX_STEPS, ...TOOLS_STEPS])];
 export const PLANNING_STEPS = ['shared', 'draft', 'implementer', 'critic', 'plan', 'accept'];
 export const PROJECT_STEPS = ['tell', 'check', 'business', 'rules', 'architecture', 'design', 'protections', 'roadmap', 'last look', 'setup', 'skills', 'start', 'commit'];
@@ -50,11 +56,12 @@ export function progress(s: State): { done: number; remaining: number; percent: 
   const done = s.rounds.reduce((n, r) => n + STEP_KEYS.filter((k) => r[k] !== undefined).length, 0);
   const log = s.rounds.find((r) => r.phase === s.phase && r.round === s.round);
   const left = (steps: (keyof RoundLog)[]) => steps.filter((k) => log?.[k] === undefined).length;
+  const [look, fix, after] = s.mvp ? [MVP_REVIEW_STEPS, MVP_FIX_STEPS, 0] : [REVIEW_STEPS, REVIEW_FIX_STEPS, TOOLS_STEPS.length];
   let remaining = 0;
-  if (s.phase === 'implementation') remaining = left(IMPLEMENTATION_STEPS) + REVIEW_STEPS.length + TOOLS_STEPS.length;
+  if (s.phase === 'implementation') remaining = left(IMPLEMENTATION_STEPS) + look.length + after;
   if (s.phase === 'review') {
     const findings = [...(log?.security?.findings ?? []), ...(log?.arch?.findings ?? [])].filter((f) => !dismissed(s, f.id));
-    remaining = left(log?.security && log.arch && findings.length ? REVIEW_FIX_STEPS : REVIEW_STEPS) + TOOLS_STEPS.length;
+    remaining = left(log?.security && (s.mvp || log.arch) && findings.length ? fix : look) + after;
   }
   if (s.phase === 'tools') remaining = left(s.round === 1 ? TOOLS_STEPS : TOOLS_NEXT_STEPS);
   if (s.phase === 'late') remaining = left(s.late!.sensitive ? [...IMPLEMENTATION_STEPS, 'security'] : IMPLEMENTATION_STEPS);
@@ -84,6 +91,13 @@ export function context(state: State, planPaths: string[], deps: Deps, skills: S
 export function startLate(state: State, late: Omit<LateAnswer, 'start'>): State {
   const start = Math.max(0, ...state.rounds.filter((r) => r.phase === 'late').map((r) => r.round)) + 1;
   return Object.assign(state, { phase: 'late', round: start, late: { ...late, start }, stopReason: undefined });
+}
+
+// Goes on from a finished short debate with the steps it skipped. What the security reviewer already passed is not looked at again, until something changes.
+export function startFull(state: State, maxRounds: number): State {
+  const last = Math.max(0, ...state.rounds.filter((r) => r.phase === 'review').map((r) => r.round));
+  state.rounds.push({ phase: 'review', round: last + 1, security: { findings: [], summary: 'Reviewed in the short debate.', questions: [] } });
+  return Object.assign(state, { phase: 'review', round: last + 1, mvp: undefined, maxRounds: last + maxRounds, stopReason: undefined });
 }
 
 // Runs from wherever the saved state stopped; every finished step is saved, so a crash repeats at most one step.
@@ -458,41 +472,60 @@ async function implementation(c: Ctx, phase: 'implementation' | 'late') {
 
 async function review(c: Ctx) {
   const { state, deps } = c;
+  // The rest of a short debate that ran on another computer: its checks are not here.
+  if (!state.rounds.some((x) => x.verify)) await step(c, roundLog(c, 'implementation', 1), 'verify', () => deps.verify());
   while (state.phase === 'review') {
     const r = state.round;
     const log = roundLog(c, 'review', r);
     const prev = r > 1 ? roundLog(c, 'review', r - 1) : undefined;
 
-    if (!log.security || !log.arch) {
+    if (!log.security || !(log.arch || state.mvp)) {
       const diff = P.diffBlock(await deps.diff());
       // Reviewers get the green verify that let the review start, or the one from the previous review round.
       const lastVerify = P.verifyBlock(state.rounds.findLast((x) => x.verify)!.verify!);
       const reviewer = async (agent: AgentName, key: 'security' | 'arch') =>
         step(c, log, key, async () => {
+          // After a short debate the architecture reviewer looks for the first time in a later round.
+          const again = prev?.[key] && prev;
           const prompt = P.join(
-            prev ? P.REVIEW_NEXT : P.REVIEW_FIRST,
+            !again ? P.REVIEW_FIRST : again.judge ? P.REVIEW_NEXT : P.REVIEW_MVP,
             planWithProject(state),
             await newSkills(c, agent),
-            prev ? P.join(ownFindings(c, key), P.responsesBlock(prev.implementer?.responses ?? []), P.decisionsBlock(prev.judge?.decisions ?? [])) : '',
+            again ? P.join(ownFindings(c, key), P.responsesBlock(again.implementer?.responses ?? []), again.judge ? P.decisionsBlock(again.judge.decisions) : '') : '',
             diff,
             lastVerify,
           );
           return consult<Review>(c, agent, prompt, reviewSchema);
         });
       // Both reviewers are read-only, so they run side by side.
-      await Promise.all([reviewer('reviewer-security', 'security'), reviewer('reviewer-arch', 'arch')]);
+      await Promise.all([reviewer('reviewer-security', 'security'), ...(state.mvp ? [] : [reviewer('reviewer-arch', 'arch')])]);
     }
-    const findings = [...log.security!.findings, ...log.arch!.findings].filter((f) => !dismissed(c.state, f.id));
-    if (findings.length === 0) {
-      await enter(c, 'tools');
+    const open = () => [...log.security!.findings, ...(log.arch?.findings ?? [])].filter((f) => !dismissed(state, f.id));
+    const blocks = () => open().filter((f) => f.blocking).map(item);
+    // Without a judge the same reviewer looks at the answer in the next round, and after the last one the owner decides.
+    if (state.mvp && r >= state.maxRounds && !log.implementer && blocks().length) await dispute(c, blocks(), true);
+    const findings = open();
+    // Nothing runs after the review of a short debate, so a red verify is fixed here.
+    if (findings.length === 0 && (!state.mvp || state.rounds.findLast((x) => x.verify)!.verify!.ok)) {
+      await enter(c, state.mvp ? 'done' : 'tools');
       break;
     }
 
     await step(c, log, 'implementer', async () => {
-      const prompt = P.join(P.FIX, await handoff(c), P.findingsBlock('Findings of the reviewers', findings));
+      const prompt = findings.length ? P.join(P.FIX, await handoff(c), P.findingsBlock('Findings of the reviewers', findings)) : P.join(P.FIX_VERIFY, await handoff(c));
       return consult<ImplementerOutput>(c, 'implementer', prompt, implementerSchema);
     });
     const verify = await step(c, log, 'verify', () => deps.verify());
+    if (state.mvp) {
+      if (verify.ok && !blocks().length) {
+        await enter(c, 'done');
+        break;
+      }
+      if (!verify.ok && r >= state.maxRounds) await dispute(c, [], false);
+      state.round++;
+      await deps.save(state);
+      continue;
+    }
     const judge = await step(c, log, 'judge', async () => {
       const prompt = P.join(
         P.JUDGE,

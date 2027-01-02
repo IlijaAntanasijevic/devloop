@@ -9,10 +9,11 @@ import type { DOMElement } from 'ink';
 import { useRef, useState, useSyncExternalStore } from 'react';
 import { clock, dateTime } from '../debate/limits.ts';
 import { costText, progress, roundIn } from '../debate/loop.ts';
-import { readCli, run } from '../debate/main.ts';
+import { canFinish, finishReview, readCli, run } from '../debate/main.ts';
 import { openProject, unknownProfile } from '../debate/project.ts';
 import type { FullUi, Outcome, Project, Ui } from '../debate/project.ts';
 import { parsePlan } from '../debate/plan.ts';
+import { guideText, markReviewed, openPoints } from '../debate/review.ts';
 import { mergeConfig } from '../init/init.mjs';
 import { answerQuestion, continuePlan, newPlan } from '../plan/run.ts';
 import type { PlanJob } from '../plan/run.ts';
@@ -22,7 +23,7 @@ import { editNote, newNote } from '../plan/notes.ts';
 import { PROJECT } from '../plan/questions.ts';
 import { STEPS } from '../plan/project.ts';
 import type { Step } from '../plan/project.ts';
-import { answerInDocuments, changeIdea, projectStep, startProject } from '../plan/start.ts';
+import { answerInDocuments, changeIdea, continueMvp, projectStep, shortBranches, startProject } from '../plan/start.ts';
 import { time } from '../debate/stats.ts';
 import { left } from '../debate/terminal.ts';
 import type { Way, Window } from '../debate/types.ts';
@@ -35,9 +36,9 @@ import { phases, runView } from './view.ts';
 import type { Entry, Prompt, Task, View } from './view.ts';
 
 type Page = 'report' | 'config' | 'help';
-type Where = 'home' | 'memory' | 'setup' | 'plan' | 'project' | 'questions' | 'run' | Page;
+type Where = 'home' | 'looks' | 'guide' | 'memory' | 'setup' | 'plan' | 'project' | 'questions' | 'run' | Page;
 // What the first screen can open: a screen, the settings for a debate, or an unfinished plan by its branch.
-type Pick = Where | 'resume' | 'new' | 'go on' | 'idea' | `step ${Step}` | 'quit' | `continue ${string}`;
+type Pick = Where | 'resume' | 'new' | 'go on' | 'idea' | 'finish' | 'mvp' | `step ${Step}` | 'quit' | `continue ${string}`;
 
 const Problem = ({ text }: { text: string }) => <Box flexShrink={0} marginBottom={1} paddingX={1} backgroundColor={C.turn}><Text color={C.onTurn}>! {text}</Text></Box>;
 
@@ -45,9 +46,13 @@ function Home({ project, showCost, go }: { project: Project; showCost: boolean; 
   const saved = resumable(project);
   const active = saved && saved.phase !== 'done';
   const answered = project.open.filter((e) => e.answer).length;
+  const looks = project.git ? openPoints(project).length : 0;
+  // Also after the switch to full debates, while code of the first version waits for one.
+  const mvp = project.git && project.documents !== 'started' && (project.cfg.mvp || shortBranches(project).length > 0);
   const start = project.problem
     ? []
     : [
+        ...(canFinish(project) ? [{ id: 'finish' as const, label: 'Finish the review', detail: 'what the short debate left out' }] : []),
         ...(active ? [{ id: 'resume' as const, label: 'Resume the debate', detail: savedText(saved, showCost) }] : []),
         { id: 'new' as const, label: 'New debate', detail: active ? 'replaces the saved one' : undefined },
       ];
@@ -58,12 +63,14 @@ function Home({ project, showCost, go }: { project: Project; showCost: boolean; 
         onPick={go}
         items={[
           ...start,
+          ...(looks ? [{ id: 'looks' as const, label: `Code to look at (${looks})`, detail: 'what to read yourself, and why' }] : []),
           ...(project.documents === 'started' ? [{ id: 'go on' as const, label: 'Continue the project' }] : []),
           ...(project.documents !== 'done' ? [{ id: 'project' as const, label: 'New project', detail: project.documents === 'started' ? 'starts over' : 'from an idea to the first branch' }] : []),
           ...project.unfinished.map((x) => ({ id: `continue ${x.branch}` as const, label: `Continue the plan ${x.branch}`, detail: x.detail })),
           ...(project.git ? [{ id: 'plan' as const, label: 'New plan' }] : []),
           ...(project.open.length ? [{ id: 'questions' as const, label: `Open questions (${project.open.length})`, detail: answered ? `${answered} answered in the file` : undefined }] : []),
           ...(project.documents === 'done' ? [{ id: 'idea' as const, label: project.changing ? 'Continue the change' : 'Change the idea', detail: project.changing ? 'a change of the idea that is not finished' : 'updates every document it affects' }] : []),
+          ...(mvp ? [{ id: 'mvp' as const, label: 'Go on from the MVP', detail: 'what waited, and a full debate over its code' }] : []),
           ...project.missing.map((s) => ({ id: `step ${s}` as const, label: STEPS[s].title, detail: s === 'skills' ? 'the rules of each area for the agents' : 'CLAUDE.md and README.md' })),
           ...(existsSync(join(project.dir, 'report.md')) ? [{ id: 'report' as const, label: 'Last report' }] : []),
           ...(project.git ? [{ id: 'memory' as const, label: 'Memory', detail: fullPlaces(project.root) || undefined }, { id: 'config' as const, label: 'Config' }] : []),
@@ -86,6 +93,15 @@ function Questions({ project, onPick, onBack }: { project: Project; onPick(id: s
         onPick={onPick}
         items={project.open.map((e) => ({ id: e.id, label: `${e.id} ${e.question}`, detail: e.answer ? 'answered in the file' : `${e.branch === PROJECT ? 'the documents' : e.branch}, ${e.blocks ? 'blocks' : e.sensitive ? `needed before the merge (${e.sensitive})` : `for now: ${e.now}`}` }))}
       />
+    </Screen>
+  );
+}
+
+function Looks({ project, onPick, onBack }: { project: Project; onPick(branch: string): void; onBack(): void }) {
+  useInput((input, key) => (key.escape || input === 'q') && onBack());
+  return (
+    <Screen title="code to look at" keys="↑↓ move  enter open  esc back">
+      <Menu onPick={onPick} items={openPoints(project).map((p) => ({ id: p.branch, label: `${p.branch}, about ${p.minutes} minutes`, detail: p.why.join('; ') }))} />
     </Screen>
   );
 }
@@ -283,12 +299,12 @@ function Run({ view, branch, onHelp }: { view: View; branch: string; onHelp(): v
 
 const TITLES: Record<Page, string> = { report: 'report', config: 'config', help: 'help' };
 
-function TextPage({ title, text, onBack, onLater }: { title: string; text: TextLine[]; onBack(): void; onLater?(): void }) {
+function TextPage({ title, text, onBack, action }: { title: string; text: TextLine[]; onBack(): void; action?: { key: string; label: string; run(): void } }) {
   useInput((input, key) => {
     if (key.escape || input === 'q') onBack();
-    if (input === 'l') onLater?.();
+    if (action && input === action.key) action.run();
   });
-  return <Screen title={title} keys={`↑↓ pgup pgdn scroll${onLater ? '  l answer later' : ''}  esc back`}><Scroll><Lines lines={text} /></Scroll></Screen>;
+  return <Screen title={title} keys={`↑↓ pgup pgdn scroll${action ? `  ${action.key} ${action.label}` : ''}  esc back`}><Scroll><Lines lines={text} /></Scroll></Screen>;
 }
 
 export type AppProps = {
@@ -306,11 +322,14 @@ export type AppProps = {
   // A change of the idea, new or interrupted, and one step after the documents on its own.
   startIdea(context: Context, ui: FullUi): Promise<Outcome>;
   startStep(context: Context, step: Step, ui: FullUi): Promise<Outcome>;
+  // After a first version: the skipped steps on this branch, and what the product gets next.
+  startFinish(context: Context, ui: Ui): Promise<Outcome>;
+  startMvp(context: Context, ui: FullUi): Promise<Outcome>;
   // What `answer later` does from now on; empty asks every time.
   setLater(context: Context, way: Way | ''): void;
 };
 
-export function App({ first, plan, load, start, startPlan, startAnswer, startProject, startIdea, startStep, setLater }: AppProps) {
+export function App({ first, plan, load, start, startPlan, startAnswer, startProject, startIdea, startStep, startFinish, startMvp, setLater }: AppProps) {
   const { exit } = useApp();
   const { columns, rows } = useWindowSize();
   const [context, setContext] = useState(first);
@@ -321,6 +340,7 @@ export function App({ first, plan, load, start, startPlan, startAnswer, startPro
   const [view, setView] = useState<View>();
   const [outcome, setOutcome] = useState<Outcome>();
   const [help, setHelp] = useState(false);
+  const [look, setLook] = useState('');
   useSyncExternalStore(view?.subscribe ?? (() => () => {}), view?.version ?? (() => 0));
   // A question never waits behind the help.
   const helpOpen = help && !view?.prompts.length;
@@ -352,6 +372,8 @@ export function App({ first, plan, load, start, startPlan, startAnswer, startPro
     if (to.startsWith('continue ')) return void begin((ui) => startPlan(context, to.slice('continue '.length), ui));
     if (to === 'go on') return void begin((ui) => startProject(context, null, ui));
     if (to === 'idea') return void begin((ui) => startIdea(context, ui));
+    if (to === 'finish') return void begin((ui) => startFinish(context, ui));
+    if (to === 'mvp') return void begin((ui) => startMvp(context, ui));
     if (to.startsWith('step ')) return void begin((ui) => startStep(context, to.slice('step '.length) as Step, ui));
     if (to === 'plan') setPlanChoice(firstPlan(context));
     if (to === 'resume' || to === 'new') {
@@ -368,6 +390,7 @@ export function App({ first, plan, load, start, startPlan, startAnswer, startPro
   }
 
   const { project } = context;
+  const point = where === 'guide' ? openPoints(project).find((p) => p.branch === look) : undefined;
   const page = (name: Page): TextLine[] => {
     if (name === 'help') return markdownLines(HELP);
     if (name === 'config') return configText(project).split('\n').map((text) => (text.startsWith('## ') ? { text: text.slice(3), bold: true } : { text }));
@@ -404,9 +427,11 @@ export function App({ first, plan, load, start, startPlan, startAnswer, startPro
           />
         )
         : where === 'questions' ? <Questions project={project} onPick={(id) => void begin((ui) => startAnswer(context, id, ui))} onBack={() => setWhere('home')} />
+        : where === 'looks' ? <Looks project={project} onPick={(branch) => (setLook(branch), setWhere('guide'))} onBack={() => setWhere('home')} />
+        : where === 'guide' ? <TextPage title="code to look at" text={markdownLines(point ? guideText(point) : '')} onBack={() => setWhere('looks')} action={{ key: 'r', label: 'I have looked', run: () => (markReviewed(project, look), setWhere('home')) }} />
         : where === 'memory' ? <Notes root={project.root} onHelp={() => setHelp(true)} onBack={() => setWhere('home')} />
         : where === 'run' ? <Run view={view!} branch={view!.state?.planning?.documents ? 'project' : view!.state?.branch || project.branch || 'project'} onHelp={() => setHelp(true)} />
-        : <TextPage key={where} title={TITLES[where]} text={page(where)} onBack={() => (setOutcome(undefined), setWhere('home'))} onLater={where === 'config' ? () => void nextLater() : undefined} />}
+        : <TextPage key={where} title={TITLES[where]} text={page(where)} onBack={() => (setOutcome(undefined), setWhere('home'))} action={where === 'config' ? { key: 'l', label: 'answer later', run: () => void nextLater() } : undefined} />}
     </Box>
   );
 }
@@ -485,6 +510,8 @@ export async function app(argv: string[] | null, pluginRoot: string): Promise<nu
     startAnswer: (c, id, ui) => job(() => (c.project.open.find((e) => e.id === id)?.branch === PROJECT ? answerInDocuments : answerQuestion)(c.project, id, planning(c), ui)),
     startProject: (c, choice, ui) => job(() => startProject(c.project, choice, planning(c), ui)),
     startIdea: (c, ui) => job(() => changeIdea(c.project, planning(c), ui)),
+    startFinish: (c, ui) => job(() => finishReview(c.project, planning(c), ui)),
+    startMvp: (c, ui) => job(() => continueMvp(c.project, planning(c), ui)),
     startStep: (c, step, ui) => job(() => projectStep(c.project, step, planning(c), ui)),
     setLater: (c, later) => void mergeConfig(c.project.root, { questions: { later } }),
   };

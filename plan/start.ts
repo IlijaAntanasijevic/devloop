@@ -1,6 +1,6 @@
 // What the first screen starts for a project from zero, and for the answer to a question its documents left open.
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkBranch } from '../checks/commits.mjs';
 import { CONFIG_FILE, loadConfig } from '../checks/config.mjs';
@@ -12,13 +12,14 @@ import { Stop } from '../debate/types.ts';
 import type { State } from '../debate/types.ts';
 import { ignoreDebate, mergeConfig } from '../init/init.mjs';
 import { applyDocuments, docsPatch, documentsOf, documentsText, finalTexts, ideaProblem, openProblem, orphans, pageHtml } from './documents.ts';
-import { resolveDecision } from './file.ts';
-import { ideaState, planIdea } from './idea.ts';
+import { isShort, resolveDecision } from './file.ts';
+import { bringBack, ideaState, pickBack, planIdea } from './idea.ts';
 import { lateAnswer } from './planning.ts';
 import { STEPS, applyAnswer, changeState, planProject, projectIntro, projectState } from './project.ts';
 import type { ProjectChoice, ProjectDeps, Step } from './project.ts';
-import { PROJECT, QUESTIONS_FILE, changeQuestion, closeQuestion, markedFiles, openQuestions, planPath, removeMarks, sameAsNow } from './questions.ts';
-import { addBranch } from './roadmap.ts';
+import { PLANS_DIR, PROJECT, QUESTIONS_FILE, changeQuestion, closeQuestion, markedFiles, openQuestions, planPath, removeMarks, sameAsNow } from './questions.ts';
+import { addBranch, goOver, goesOver, notNow } from './roadmap.ts';
+import type { Later } from './roadmap.ts';
 import { writeAll } from './rules.ts';
 import { askLanguages, heldBy, newPlan, optionsOf, outcome, planningModel } from './run.ts';
 import { markOriginHead, setupDeps } from './setup.ts';
@@ -97,6 +98,11 @@ export async function withProjectDeps<T>(p: Project, state: State, o: RunOptions
         mkdirSync(join(root, p.cfg.debate.dir), { recursive: true });
         writeFileSync(path, pageHtml(page, w.design === 'clickable'));
         if ((await ui.ask(`The page is ready: ${path}`, { y: 'open it in the browser', n: 'no, I open it myself' })) === 'y' && !(await openFile(path))) ui.log(`The browser did not open. The page is ${path}`);
+      },
+      mvp(on) {
+        if (on === p.cfg.mvp) return;
+        mergeConfig(root, { mvp: on });
+        p.cfg = loadConfig(root);
       },
       async commit(paths) {
         if (await works(root, 'rev-parse', '--verify', '--quiet', 'HEAD')) return;
@@ -215,12 +221,13 @@ export const projectStep = (p: Project, step: Step, o: RunOptions, ui: FullUi): 
   }, `What you accepted is saved. To go on, choose "${STEPS[step].title}" on the first screen again.`);
 
 // Without a saved change a new one starts.
-export const changeIdea = (p: Project, o: RunOptions, ui: FullUi): Promise<Outcome> =>
+export const changeIdea = (p: Project, o: RunOptions, ui: FullUi, back?: Later[]): Promise<Outcome> =>
   outcome(async () => {
     const { root, cfg } = p;
     const path = stepStatePath(p, 'idea');
     const saved = await readState(path);
     const state = saved?.phase === 'planning' ? saved : ideaState(optionsOf(p, o, planningModel(p)));
+    if (back) bringBack(state, back);
     const before = roadmapOf(p).flatMap((x) => x.branches);
     await withProjectDeps(p, state, o, ui, (s) => writeState(path, s), (d) => planIdea(state, p, d));
     const w = state.planning!.documents!;
@@ -245,3 +252,47 @@ export const changeIdea = (p: Project, o: RunOptions, ui: FullUi): Promise<Outco
     const result = await run(p, debate, o, ui);
     return { ...result, text: `${text}\n\n${result.text}` };
   }, 'Everything so far is saved. To go on, choose "Continue the change" on the first screen.');
+
+// Merged branches that had the short debate, and no branch of the roadmap goes over them yet. The line is in their plans, so another computer knows it too.
+export function shortBranches({ root, cfg, branch }: Pick<Project, 'root' | 'cfg' | 'branch'>): string[] {
+  const roadmap = readRoadmap(root, cfg);
+  const planned = roadmap.split('\n').flatMap((l) => goesOver(roadmap, /^- `([^`]+)`/.exec(l)?.[1] ?? ''));
+  return globSync(`${PLANS_DIR}/**/*.md`, { cwd: root }).map((f) => f.replaceAll('\\', '/')).filter((f) => isShort(readFileSync(join(root, f), 'utf8'))).map((f) => f.slice(PLANS_DIR.length + 1, -3)).filter((b) => b !== branch && !planned.includes(b)).sort();
+}
+
+const REVIEW_BRANCH = 'chore/review-mvp-code';
+
+// The first version is done: what comes back, a full debate over its code, and how the next debates run.
+export const continueMvp = (p: Project, o: RunOptions, ui: FullUi): Promise<Outcome> =>
+  outcome(async () => {
+    const { root, cfg } = p;
+    if (p.changing) return { code: 1, text: 'A change of the idea is not finished yet. Choose "Continue the change" first.' };
+    const waiting = notNow(readRoadmap(root, cfg));
+    const back = waiting.length ? await pickBack(ui, waiting) : [];
+    if (!back) return { code: 0, text: 'Nothing changed.' };
+    const text: string[] = [];
+    const short = shortBranches(p);
+    if (short.length && (await ui.ask(`These branches had the short debate: ${short.join(', ')}. Put a branch into the roadmap that goes over their code, with its own plan and the full debate? Its reviewers see what that branch changes, so its plan decides how deep the look goes.`, { y: 'yes, add the branch', n: 'no' })) === 'y') {
+      const roadmap = readRoadmap(root, cfg);
+      const known = roadmapOf(p).flatMap((x) => x.branches);
+      let n = 1;
+      const name = () => (n > 1 ? `${REVIEW_BRANCH}-${n}` : REVIEW_BRANCH);
+      while (known.includes(name())) n++;
+      let branch = name();
+      for (let problem; (problem = checkBranch(branch, cfg.git) ?? (known.includes(branch) ? 'it is in the roadmap already' : null)); ) {
+        const typed = await ui.answer('devloop', { question: `"${branch}" cannot be the name of the branch: ${problem}. What is its name?`, options: [] }, 1, 1);
+        if (typeof typed !== 'string') return { code: 0, text: 'Nothing changed.' };
+        branch = typed.trim();
+      }
+      writeFileSync(join(root, cfg.docs.roadmap), addBranch(roadmap, '', branch, goOver(short)));
+      text.push(`New in ${cfg.docs.roadmap}: ${branch}. Choose "New plan" for it.`);
+    }
+    if (cfg.mvp && (await ui.ask('How do the next debates run?', { f: 'full: with the architecture reviewer, the judge, /code-review and /security-review', s: 'short, as until now' })) === 'f') {
+      mergeConfig(root, { mvp: false });
+      text.push(`The next debates are full (${CONFIG_FILE}).`);
+    }
+    if (!back.length) return { code: 0, text: text.join('\n') || 'Nothing changed.' };
+    const now = { ...p, cfg: loadConfig(root) };
+    const result = await changeIdea({ ...now, roadmap: roadmapOf(now) }, o, ui, back);
+    return { ...result, text: [...text, result.text].join('\n\n') };
+  }, 'What you accepted is saved.');

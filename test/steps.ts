@@ -71,7 +71,7 @@ export const steps = (dir: string, extra: Record<string, unknown> = {}) => {
   return name;
 };
 export const choice = { small: 'mark' as const, similar: false, ...agent };
-export const DOCS: Ask[] = [[/not a git repo/, 'y'], [/What do you start from/, 'w'], [/What else/, 'n'], [/the design/, 'n']];
+export const DOCS: Ask[] = [[/not a git repo/, 'y'], [/What do you start from/, 'w'], [/What else/, 'n'], [/first version/, 'n'], [/the design/, 'n']];
 export const all = (x: Ask[] = []): Ask[] => [...x, ...DOCS, [/^The next step is/, 'y'], [/on GitHub/, 'y'], [/Turn on the git hooks/, 'y'], [/no commit yet/, 'y'], [/origin\/HEAD/, 'y'], [/Plan the first branch/, 'n'], [/Create the branch/, 'y']];
 export const begin = async (dir: string, who: Who = {}, x: typeof choice | null = choice) => {
   const f = full({ replies: ['English', 'English'], texts: ['An app for bookings.'], picks: [[0]], ...who, asks: all(who.asks) });

@@ -71,6 +71,12 @@ export const skillTestsSchema = obj({ cases: { type: 'array', items: obj({ skill
 // A change of the idea: first what it touches, then the exact edits.
 export const affectedSchema = obj({ text: str, built: { type: 'array', items: str, description: 'The branches of the roadmap whose finished code the change touches.' }, questions });
 export const ideaSchema = obj({ ...documents, closes: { type: 'array', items: str, description: 'The IDs of open questions this change answers or makes pointless.' }, code: strs, sensitive: { type: 'boolean', description: 'Whether `code` touches access, personal data, payments or deleting data.' }, questions });
+// Only the first one can wait; the others are the minimum of every first version.
+export const MAY_WAIT = 'none of these';
+const area = { type: 'string', enum: [MAY_WAIT, 'sign-in and permissions', "separating one user's data from another's", 'secrets', 'build and tests', 'review by another agent'], description: 'Which of these it touches, also in part.' };
+const later = { type: 'array', description: 'What a first version can do without.', items: obj({ what: str, why: { type: 'string', description: 'One short sentence: why it can wait.' }, back: { type: 'string', description: 'What should bring it back, for example "before the first paying customer".' }, area, inEnglish: { type: 'string', description: 'The same `what` in English, for a check by the script.' } }) };
+type Schema = ReturnType<typeof obj>;
+export const withLater = (s: Schema) => obj({ ...s.properties, later });
 export const termsSchema = obj({ terms: { type: 'array', items: str }, questions });
 export const factsSchema = obj({ facts: { type: 'array', items: obj({ term: str, text: str, sources: { type: 'array', items: str } }) } });
 

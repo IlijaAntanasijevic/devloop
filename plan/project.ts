@@ -1,6 +1,6 @@
 // A project from zero: from what the owner tells to accepted documents and a roadmap. It runs on the same state, sessions, limits and questions as a branch plan, and the agents only read.
 import * as P from '../debate/prompts.ts';
-import { changeSchema, designSchema, documentsSchema, factsSchema, questionsSchema, termsSchema, understoodSchema } from '../debate/schemas.ts';
+import { changeSchema, designSchema, documentsSchema, factsSchema, questionsSchema, termsSchema, understoodSchema, withLater } from '../debate/schemas.ts';
 import { call, consult, context, sessionKey } from '../debate/loop.ts';
 import type { Ctx } from '../debate/loop.ts';
 import type { FullUi, Project } from '../debate/project.ts';
@@ -11,6 +11,7 @@ import type { Documents, DocStep, Page } from './documents.ts';
 import { accept, once, planState, planner } from './planning.ts';
 import type { PlannerDeps } from './planning.ts';
 import { sameAsNow } from './questions.ts';
+import { NOT_NOW } from './roadmap.ts';
 import type { OpenQuestion } from './questions.ts';
 import { thousands } from './sources.ts';
 import type { Part } from './sources.ts';
@@ -32,6 +33,8 @@ export type ProjectDeps = PlannerDeps & Pick<FullUi, 'write' | 'pick'> & {
   // Returns the paths it wrote.
   apply(step: DocStep, out: Documents): string[];
   openPage(page: Page): Promise<void>;
+  // The owner's answer whether this is a first version, for the config.
+  mvp(on: boolean): void;
   // The first commit of an empty repo, after a yes; does nothing in a repo that has one.
   commit(paths: string[]): Promise<void>;
   setup: SetupDeps;
@@ -57,7 +60,7 @@ export function changeState(o: Parameters<typeof planState>[1]): State {
 
 export const projectIntro = (instructions: string, d: Pick<ProjectDeps, 'code' | 'documents' | 'open'>) => (s: State) => {
   const w = s.planning!.documents!;
-  return P.join(P.documentsInstructions(instructions), P.projectBlock(s.project), P.smallBlock(w.small), P.codeBlock(d.code), P.ideaBlock(w.idea), P.sourcesBlock(w.sources), P.understoodBlock(w.understood), P.documentsBlock(d.documents()), P.openBlock(d.open()));
+  return P.join(P.documentsInstructions(instructions), P.projectBlock(s.project), P.smallBlock(w.small), P.codeBlock(d.code), P.ideaBlock(w.idea), P.sourcesBlock(w.sources), P.understoodBlock(w.understood), P.mvpBlock(w), P.backBlock(w.back), P.documentsBlock(d.documents()), P.openBlock(d.open()));
 };
 
 // A finished step ends its sessions: the next one starts with the accepted documents and every answer, so the context stays small.
@@ -144,16 +147,35 @@ type Simple = Exclude<DocStep, 'change' | 'start' | 'skills' | 'idea'>;
 const TASKS: Record<Simple, string> = { business: P.BUSINESS, rules: P.RULES, architecture: P.ARCHITECTURE, design: P.DESIGN, protections: P.PROTECTIONS, roadmap: P.ROADMAP, corrections: P.CORRECTIONS };
 
 // The planner's answer, accepted by the owner. It stays in the state while they read it, so a stop does not pay for it twice; whoever applies it clears `draft`.
-export async function reading<T extends { questions: Question[] }>(c: Ctx, d: PlannerDeps, x: { step: string; title: string; task: string; schema: object; check(out: T): string | null; show(out: T): string | Promise<string>; skip?(out: T): boolean }): Promise<T | null> {
+export async function reading<T extends { questions: Question[] }>(c: Ctx, d: PlannerDeps, x: { step: string; title: string; task: string; schema: object; check(out: T): string | null; show(out: T): string | Promise<string>; skip?(out: T): boolean; choose?(out: T): Promise<T> }): Promise<T | null> {
   const w = c.state.planning!.documents!;
   const keep = async (out: T) => {
-    w.draft = { step: x.step, out };
+    w.draft = { ...(w.draft?.step === x.step && w.draft), step: x.step, out };
     await d.save(c.state);
   };
   if (w.draft?.step !== x.step) await keep(await planner<T>(c, d, x.task, x.schema, x.check));
+  if (x.choose && !w.draft!.chosen) {
+    await keep(await x.choose(w.draft!.out as T));
+    w.draft!.chosen = true;
+    await d.save(c.state);
+  }
   const first = w.draft!.out as T;
   if (x.skip?.(first)) return null;
   return (await accept<T>(c, d, x.title, first, x.schema, x.check, async (out) => (await keep(out), x.show(out)))).out;
+}
+
+// What can wait, one line each, before the owner reads the document. What they turn off goes back into it.
+async function postpone<T extends Documents>(c: Ctx, d: ProjectDeps, step: DocStep, out: T, schema: object, check: (out: T) => string | null): Promise<T> {
+  const items = out.later ?? [];
+  if (!items.length) return out;
+  const on = await d.pick(`${TITLES[step]}: what can wait?`, 'This is a first version, so these are proposed for later. What stays on waits, with its reason in the roadmap. What you turn off stays in the product.', items.map((x) => ({ label: x.what, detail: `${x.why} Back when: ${x.back}`, on: true })));
+  if (on === null) throw new Stop('you stopped at the list of what can wait');
+  const kept = items.filter((_, i) => !on.includes(i)).map((x) => x.what);
+  if (!kept.length) return out;
+  return planner<T>(c, d, P.stays(kept), schema, (x) => {
+    const again = (x.later ?? []).filter((l) => kept.includes(l.what)).map((l) => l.what);
+    return again.length ? `The owner keeps ${again.join(', ')} in the product, so it is not in \`later\`.` : check(x);
+  });
 }
 
 export const addWritten = (w: DocumentsWork, paths: string[]) => void (w.written = [...new Set([...w.written, ...paths])]);
@@ -161,16 +183,21 @@ export const addWritten = (w: DocumentsWork, paths: string[]) => void (w.written
 // One step from the task to accepted files; null when there was nothing to change.
 export async function write<T extends Documents = Documents>(c: Ctx, d: ProjectDeps, step: DocStep, task: string, schema: object, closing?: string[]): Promise<T | null> {
   const w = c.state.planning!.documents!;
+  const check = (x: T) => d.check(step, x, closing ?? x.closes);
   const out = await reading<T>(c, d, {
-    step, task, schema, title: TITLES[step],
-    check: (x) => d.check(step, x, closing ?? x.closes),
+    step, task, schema, title: TITLES[step], check,
+    choose: (x) => postpone(c, d, step, x, schema, check),
     async show(x) {
       if (x.page) await d.openPage(x.page);
-      return d.show(step, x);
+      // The roadmap shows its own section with all of them.
+      return [d.show(step, x), ...(step !== 'roadmap' && x.later?.length ? [`${NOT_NOW.replace('## ', '# ')}\n\n${x.later.map((l) => `- ${l.what}: ${l.why} Back when: ${l.back}`).join('\n')}`] : [])].join('\n\n');
     },
     skip: (x) => step !== 'change' && step !== 'idea' && ![x.files, x.changes, x.records].some((l) => l.length),
   });
-  if (out) addWritten(w, d.apply(step, out));
+  if (out) {
+    addWritten(w, d.apply(step, out));
+    if (out.later?.length) w.later = [...(w.later ?? []), ...out.later];
+  }
   w.draft = undefined;
   return out;
 }
@@ -182,7 +209,7 @@ export async function lastLook(c: Ctx, d: ProjectDeps, reads: number, about = ''
   const w = p.documents!;
   for (let n = 1; n <= reads && !w.settled; n++) {
     if (p.done.includes(`corrections-${n}`)) continue;
-    await once(c, `docs-critic-${n}`, async () => void (await consult(c, 'docs-critic', P.join(P.DOCS_CRITIC, P.projectBlock(state.project), P.ideaBlock(w.idea), about, P.documentsBlock(d.documents()), P.openBlock(d.open())), questionsSchema)));
+    await once(c, `docs-critic-${n}`, async () => void (await consult(c, 'docs-critic', P.join(P.DOCS_CRITIC, P.projectBlock(state.project), P.ideaBlock(w.idea), about, P.mvpBlock(w), P.documentsBlock(d.documents()), P.openBlock(d.open())), questionsSchema)));
     const answers = state.answers.slice(p.from);
     if (!answers.length) break;
     await stage(c, `corrections-${n}`, async () => {
@@ -210,7 +237,10 @@ const MAX_READS = 2;
 export async function planProject(state: State, root: string, { docs, git, skills }: Project['cfg'], d: ProjectDeps): Promise<void> {
   const c = context(state, [], d, skills);
   const w = state.planning!.documents!;
-  const document = (step: Simple, ...more: string[]) => write(c, d, step, P.join(TASKS[step], ...more), step === 'design' ? designSchema : documentsSchema);
+  const document = (step: Simple, ...more: string[]) => {
+    const schema = step === 'design' ? designSchema : documentsSchema;
+    return write(c, d, step, P.join(TASKS[step], ...more), w.mvp && step !== 'business' ? withLater(schema) : schema);
+  };
   const withFacts = async (step: 'business' | 'architecture') => {
     await document(step, P.factsBlock(w.facts));
     w.facts = '';
@@ -223,6 +253,10 @@ export async function planProject(state: State, root: string, { docs, git, skill
     await accept(c, d, 'What devloop understood', first, understoodSchema, (x) => (x.text.trim() ? null : '`text` is empty.'), async (x) => (show(x), await d.save(state), x.text));
   });
   if (w.similar) await once(c, 'similar products', () => lookUp(c, d, 'similar products'));
+  await once(c, 'mvp', async () => {
+    w.mvp = (await d.ask('Is this a first version (an MVP)? Then every step proposes what can wait, and the debates are shorter. Sign-in, separate data, secrets, tests and the security review stay.', { y: 'yes, a first version', n: 'no, everything from the start' })) === 'y';
+    d.mvp(w.mvp);
+  });
   await stage(c, 'business', () => withFacts('business'));
   await stage(c, 'rules', async () => void (await document('rules')));
   await once(c, 'technologies', () => lookUp(c, d, 'technologies'));
