@@ -14,6 +14,7 @@ import { App } from '../terminal/app.tsx';
 import type { AppProps } from '../terminal/app.tsx';
 import { toState } from '../terminal/setup.ts';
 import type { Choice, Context } from '../terminal/setup.ts';
+import { listNotes, openMemory } from '../plan/memory.ts';
 import type { OpenQuestion } from '../plan/questions.ts';
 import { blocks, impl, makeDeps, ok, question, review, waits } from './harness.ts';
 
@@ -551,5 +552,62 @@ describe('window size', () => {
     await a.press('2');
     expect(a.screen()).toContain('› [2] B');
     expect(a.screen()).toContain('second');
+  });
+});
+
+describe('memory', () => {
+  it('m during a run saves a rule, its reason and its place, while the agents go on', async () => {
+    const fake = makeDeps();
+    const critic = hold('critic');
+    const a = open({ plan: 'docs/plans/old.md', start: debate(fake, critic.wrap), columns: 100, rows: 30 });
+    await a.press(KEY.enter, KEY.enter, 'm');
+    expect(a.screen()).toContain('One short rule in your own words.');
+    await a.press('Is it m? Yes.', KEY.enter);
+    expect(a.screen()).toContain('Why? Enter on an empty line');
+    await a.press(KEY.enter, 'p', KEY.enter);
+    expect(fake.deps.memory.list()).toMatchObject([{ id: 'project/is-it-m-yes', rule: 'Is it m? Yes.', reason: '', from: 'you' }]);
+    expect(a.screen()).toContain('Saved: Is it m? Yes.');
+    // Escape and "go back" save nothing.
+    await a.press('m', KEY.esc, 'c', KEY.enter);
+    expect(fake.deps.memory.list()).toHaveLength(1);
+    await critic.release();
+    await a.press();
+    expect(a.screen()).toContain('Outcome: done');
+  });
+
+  it('the screen adds, changes, moves and removes a note', async () => {
+    const c = context();
+    openMemory(c.project.root).add('project', { rule: 'Money is in cents.', reason: '', from: 'you' });
+    const notes = () => listNotes(c.project.root).map((n) => [n.id, n.rule, n.reason]);
+    const a = open({ context: c, columns: 100, rows: 30 });
+    await a.press(KEY.down, KEY.down, KEY.down, KEY.enter);
+    expect(a.screen()).toContain('devloop  memory');
+    expect(a.screen()).toMatch(/Rules of this project \(\.claude\/devloop\/memory\): \d+ of 4000 characters/);
+    await a.press(KEY.down, KEY.enter, 'e', KEY.enter, ' Always?', KEY.enter);
+    expect(notes()).toEqual([['project/money-is-in-cents', 'Money is in cents. Always?', '']]);
+    await a.press(KEY.down, KEY.enter, 'w', KEY.enter, 'rounding', KEY.enter, KEY.down, KEY.enter, 'm', KEY.enter);
+    expect(notes()).toEqual([['habits/money-is-in-cents-always', 'Money is in cents. Always?', 'rounding']]);
+    await a.press(KEY.down, KEY.enter, 'r', KEY.enter, 'n', KEY.enter);
+    expect(notes()).toHaveLength(1);
+    await a.press(KEY.down, KEY.enter, 'r', KEY.enter, 'y', KEY.enter);
+    expect(notes()).toEqual([]);
+    await a.press('?');
+    expect(a.screen()).toContain('devloop  help');
+    await a.press(KEY.esc, KEY.esc);
+    expect(a.screen()).toContain('New debate');
+  });
+
+  it('over the limit the note is saved, and a list offers what to remove', async () => {
+    const c = context();
+    const m = openMemory(c.project.root);
+    for (const n of [1, 2, 3, 4]) m.add('project', { rule: `${n} ${'x'.repeat(990)}`, reason: '', from: 'you' });
+    const a = open({ context: c, columns: 120, rows: 40 });
+    await a.press();
+    expect(a.screen()).toMatch(/Memory {2}Rules of this project: \d+ of 4000 characters/);
+    await a.press(KEY.down, KEY.down, KEY.down, KEY.enter, KEY.enter, `5 ${'y'.repeat(90)}`, KEY.enter, KEY.enter, 'p', KEY.enter);
+    expect(a.screen()).toContain('The notes are over their limit');
+    expect(listNotes(c.project.root)).toHaveLength(5);
+    await a.press(' ', KEY.enter);
+    expect(listNotes(c.project.root)).toHaveLength(4);
   });
 });

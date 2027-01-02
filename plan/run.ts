@@ -13,6 +13,7 @@ import { mergeConfig } from '../init/init.mjs';
 import { answerLines, bodyOf, decisionsOf, openLine, plannedOn, planFile, resolveDecision } from './file.ts';
 import { applyLate, branchIntro, comparePlan, lateAnswer, nextJob, planBranch, planState } from './planning.ts';
 import type { PlanDeps } from './planning.ts';
+import { PROJECT_NOTES } from './memory.ts';
 import { PLANS_DIR, QUESTIONS_FILE, changeQuestion, closeQuestion, concerns, markedFiles, openQuestions, parseQuestions, planPath, planWaits, removeMarks } from './questions.ts';
 import type { OpenQuestion } from './questions.ts';
 import { addBranch } from './roadmap.ts';
@@ -212,7 +213,7 @@ export const continuePlan = (p: Project, branch: string, o: RunOptions, ui: Ui):
 // Committed changes outside the plans; null when the commit is not in this repo.
 async function changedSince(root: string, commit: string): Promise<string[] | null> {
   if (!commit || !(await works(root, 'cat-file', '-e', `${commit}^{commit}`))) return null;
-  return (await git(root, 'diff', '--name-only', commit, 'HEAD', '--', '.', `:!${PLANS_DIR}`, `:!${QUESTIONS_FILE}`, ':!.claude/devloop.json')).split('\n').filter(Boolean);
+  return (await git(root, 'diff', '--name-only', commit, 'HEAD', '--', '.', `:!${PLANS_DIR}`, `:!${QUESTIONS_FILE}`, `:!${PROJECT_NOTES}`, ':!.claude/devloop.json')).split('\n').filter(Boolean);
 }
 
 // The text of the plan the debate starts with. A plan without `Planned on` was not made by devloop and stays as it is.

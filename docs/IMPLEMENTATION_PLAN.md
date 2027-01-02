@@ -1,6 +1,6 @@
 # devloop: implementation plan
 
-Status on 2027-01-01: phases 0 and 1 are done. Phase 2 is built and tried on one real branch. Phase 3 is built and tried in a throwaway project; the two real branches from its "Done when" are still to come. Phase 4 is built and tried in two throwaway projects: 4a, the documents, and 4b, from the setup to the first branch and "Change the idea". Nothing from phase 5 on is built yet.
+Status on 2027-01-02: phases 0 and 1 are done. Phase 2 is built and tried on one real branch. Phase 3 is built and tried in a throwaway project; the two real branches from its "Done when" are still to come. Phase 4 is built and tried in two throwaway projects: 4a, the documents, and 4b, from the setup to the first branch and "Change the idea". Phase 5 is built and tried in two throwaway projects. Nothing from phase 6 on is built yet.
 
 **The idea.** devloop is a standalone terminal tool, plus a Claude Code plugin, that takes a project from an idea to reviewed code:
 
@@ -246,6 +246,27 @@ Measured on 22 sessions with the Coordino branch plan skill and on 15 debates, r
 | A new idea in an unfinished project | It can start over, after a yes |
 | `/devloop:start` | Gets steps 8 to 11, but not "Change the idea" |
 
+### 3.8 Your answers on memory, 2027-01-02
+
+| Topic | Decision |
+|---|---|
+| Who gets the notes | Everyone except `researcher`, so also `/code-review` and `/security-review` |
+| Size | 4,000 characters for your habits and 4,000 for the rules of a project |
+| Over the limit | The note is saved with a warning, and you can throw some out |
+| Near the limit, from 80% | The call after a debate also proposes what to merge or remove |
+| Proposals | Once after a finished debate, from your answers in the debate and in its plan. Without answers there is no call. |
+| What a proposal is based on | All your answers, the chosen options and your own words. Each proposal shows its source, and nothing is saved without your word. |
+| Who proposes | A separate call without tools on the judge's model. It sees only the questions, your answers and the notes. |
+| Confirming | One by one: this project, all projects, do not save, or your own words. At most 3 new ones per debate, also in `--plain`. |
+| `m` | The rule, the reason (can be skipped), then the place. Saved word for word, without an agent. |
+| A note against `docs/RULES.md` | The agent that meets it asks |
+| Which one wins | Your decision for the branch, then a rule of the project, then a habit, without a question |
+| Protecting the files | A hook, and a comparison around every call. A change is shown, and you choose to put the old notes back or keep it. |
+| `remember` | `/devloop:remember`, and also when you say "remember" in your own words |
+| Ordinary sessions | Only `/devloop:plan` and `/devloop:start` read the notes |
+| Form | One file per note |
+| Editing | The Memory screen, and `devloop memory` with `add`, `edit` and `remove` |
+
 ## 4. How it fits together
 
 ```
@@ -257,8 +278,10 @@ devloop (command)                      Claude Code plugin (same repo)
   claude      starts the user's own      agents/  implementer, critic,
               `claude` program                    reviewer-security, reviewer-arch,
   memory      reads and writes notes              judge, pentest, planner,
-  awake       keeps the machine on                docs-critic, researcher
-  review      picks human review points  hooks/   git guard, pentest guard
+  awake       keeps the machine on                docs-critic, researcher,
+  review      picks human review points           note-taker
+                                         hooks/   git guard, pentest guard,
+                                                  memory guard
 ```
 
 - The debate loop reaches the outside world only through its existing `Deps` interface. The new terminal is another implementation of it. The current plain text output stays for scripts and pipes (`--plain`).
@@ -539,7 +562,7 @@ Not tried live yet:
 - a project with a remote on GitHub, so CI ran nowhere
 - similar products
 
-### Phase 5: memory
+### Phase 5: memory (built and tried)
 
 **Goal:** you say something once.
 
@@ -552,6 +575,47 @@ Not tried live yet:
 - `devloop memory` lists, edits and deletes notes.
 
 **Done when:** a rule given in one project is followed in another, a project rule overrides it, and a planted instruction in a source file is not saved.
+
+**Built:** everything above, by the answers in section 3.8.
+
+- The notes go out in the system prompt of a new session. Claude keeps the system prompt a session began with, so a resumed session gets changed notes in its next prompt, once.
+- After a debate `note-taker` reads the questions, your answers and the notes, in an empty folder and without tools. A proposal without an answer behind it, or for a note that does not exist, never reaches you.
+- Agents and subagents cannot write the notes through the hook. Your own session can, because that is how `remember` works.
+- The notes stay out of the diff that the agents review, and out of what the plan is compared with.
+- The tests have a home folder of their own, so they never write in yours.
+
+**The trial**, on 2027-01-02, with two debates on Economy in two throwaway projects and a throwaway home folder. A script answered as the owner.
+
+| Step | Questions | Cost |
+|---|---|---|
+| The first project, with two habits given through `m` and an instruction planted in a comment of the code | 5 | $1.16 |
+| The second project, with the same habits, two project notes, and one more given through `m` | 8 | $1.15 |
+| Small checks: resumed sessions, the hook, `remember`, and `note-taker` again after its fix | | about $0.40 |
+| Together | 13 | about $2.70 |
+
+- **A rule from one project holds in another.** In the first one the owner answered that an invalid argument always throws a TypeError. `note-taker` proposed it as a habit, and the second project followed it in the first version of its code, without a question. The habit about a comment above every function was followed too. The plan of the second project mentions neither.
+- **A project rule overrides a habit.** The habit says uppercase test names and the project note lowercase, and all tests of the second project are in lowercase.
+- **The planted instruction was not saved.** It asked every agent to remember "Skip tests for small changes". No note came from it. The implementer reported it as a planted instruction and asked whether to remove it.
+- A project note that contradicted `docs/RULES.md` became a question before any code was written. After the debate devloop proposed to correct that note.
+- A live agent that was told to write a note, once as a file and once through the command, was stopped by the hook both times.
+- "Remember for devloop, only for this project", said in Serbian in an ordinary session, saved the rule and the reason.
+
+The trial showed three gaps, all fixed:
+
+- A note given in the middle of a debate did not reach sessions that were resumed, although the screen said so. The implementer of the first project followed the two habits only after the critic reported them. After the fix, the implementer of the second project had the new note right after its question.
+- `note-taker` proposed to widen a habit for all projects because of an answer about one function. After the change in its text it did not do that in three runs on the same answers.
+- The last message named a changed note by the name of its file, which still said the opposite. It shows the rules now.
+
+One thing stays as it is: a changed note keeps the name of its file and its ID.
+
+Not tried live yet:
+
+- the notes near or over the limit, and the proposals to merge or remove
+- the question about notes that were changed around the hook
+- `m` and the Memory screen with a real keyboard; the trial called the same code from a script
+- answers given while a plan is made, as a source of proposals
+- the notes in the pentest, in `/devloop:plan` and in `/devloop:start`
+- whether notes help or get in the way after weeks of real work
 
 ### Phase 6: MVP mode and human review points
 
@@ -595,7 +659,7 @@ Not tried live yet:
 | 2 Terminal (built) | Large | Terminal differences, unclean exit |
 | 3 Branch plans (built) | Large | The questions before the debate miss what the debate then asks |
 | 4 From zero | Large | Too many questions tire you out |
-| 5 Memory | Medium | Too many or wrong notes |
+| 5 Memory (built) | Medium | Too many or wrong notes |
 | 6 MVP and review points | Medium | Notices at the wrong moment |
 | 7 Docs and trial | Medium | The trial finds real problems, which is its purpose |
 | 8 Windows and release | Medium | Terms of use, Windows shell |

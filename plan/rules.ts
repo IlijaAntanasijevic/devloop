@@ -13,7 +13,7 @@ type Docs = { rules: string[]; adr: string };
 type Result = { files: Map<string, string>; docs: Partial<Docs> };
 
 // At most 60 characters, cut between two words.
-const slug = (title: string) => title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').replace(/^(.{0,60})(-.*)?$/, '$1').slice(0, 60) || 'decision';
+export const slug = (title: string, empty = 'decision') => title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').replace(/^(.{0,60})(-.*)?$/, '$1').slice(0, 60) || empty;
 const line = (text: string, add: string) => `${text.trimEnd()}\n${add}\n`;
 type Read = (path: string) => string | undefined;
 

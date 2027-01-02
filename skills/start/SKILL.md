@@ -29,7 +29,10 @@ What each document holds, what counts as a question and how an open one is writt
    node "${CLAUDE_PLUGIN_ROOT}/checks/config.mjs" language
    node "${CLAUDE_PLUGIN_ROOT}/checks/config.mjs" docs
    node "${CLAUDE_PLUGIN_ROOT}/checks/config.mjs" git.branch
+   node "${CLAUDE_PLUGIN_ROOT}/bin/devloop.mjs" memory
    ```
+
+   The last one prints the owner's notes. The notes hold for everything you write and ask here: an answer of the owner in this session wins over a note, and a rule of the project over a habit. Do not ask about what a note already settles. When a note contradicts a rule file of the project, ask.
 
    Save them with `node "${CLAUDE_PLUGIN_ROOT}/bin/devloop.mjs" config merge`.
 2. **Tell.** The owner tells everything they know, in any order, and names files or the folder of an old project. Of a large old project show the folders with the number of files and let the owner choose what is read. Ask for each file whether to copy it into `docs/input/`; everybody with access to the repo can read it there.

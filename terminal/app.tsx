@@ -17,6 +17,8 @@ import { mergeConfig } from '../init/init.mjs';
 import { answerQuestion, continuePlan, newPlan } from '../plan/run.ts';
 import type { PlanJob } from '../plan/run.ts';
 import type { ProjectChoice } from '../plan/project.ts';
+import { PLACE, PLACES, isNear, listNotes, openMemory, usedText } from '../plan/memory.ts';
+import { editNote, newNote } from '../plan/notes.ts';
 import { PROJECT } from '../plan/questions.ts';
 import { STEPS } from '../plan/project.ts';
 import type { Step } from '../plan/project.ts';
@@ -24,16 +26,16 @@ import { answerInDocuments, changeIdea, projectStep, startProject } from '../pla
 import { time } from '../debate/stats.ts';
 import { left } from '../debate/terminal.ts';
 import type { Way, Window } from '../debate/types.ts';
-import { HELP, configText, markdownLines, memoryText, reportText } from './pages.ts';
+import { HELP, configText, markdownLines, reportText } from './pages.ts';
 import type { TextLine } from './pages.ts';
 import { change, changePlan, changeProject, firstChoice, firstPlan, firstProject, hints, lines, planHeld, planHints, planJob, planLines, projectHints, projectLines, remember, resumable, savedText, toState, waitsFor } from './setup.ts';
 import type { Choice, Context, Line, Plan } from './setup.ts';
 import { C, Dim, Lines, LongText, Menu, PickList, Question, Screen, Scroll } from './ui.tsx';
 import { phases, runView } from './view.ts';
-import type { Entry, Task, View } from './view.ts';
+import type { Entry, Prompt, Task, View } from './view.ts';
 
-type Page = 'report' | 'memory' | 'config' | 'help';
-type Where = 'home' | 'setup' | 'plan' | 'project' | 'questions' | 'run' | Page;
+type Page = 'report' | 'config' | 'help';
+type Where = 'home' | 'memory' | 'setup' | 'plan' | 'project' | 'questions' | 'run' | Page;
 // What the first screen can open: a screen, the settings for a debate, or an unfinished plan by its branch.
 type Pick = Where | 'resume' | 'new' | 'go on' | 'idea' | `step ${Step}` | 'quit' | `continue ${string}`;
 
@@ -64,7 +66,7 @@ function Home({ project, go }: { project: Project; go(to: Pick): void }) {
           ...(project.documents === 'done' ? [{ id: 'idea' as const, label: project.changing ? 'Continue the change' : 'Change the idea', detail: project.changing ? 'a change of the idea that is not finished' : 'updates every document it affects' }] : []),
           ...project.missing.map((s) => ({ id: `step ${s}` as const, label: STEPS[s].title, detail: s === 'skills' ? 'the rules of each area for the agents' : 'CLAUDE.md and README.md' })),
           ...(existsSync(join(project.dir, 'report.md')) ? [{ id: 'report' as const, label: 'Last report' }] : []),
-          ...(project.git ? [{ id: 'memory' as const, label: 'Memory' }, { id: 'config' as const, label: 'Config' }] : []),
+          ...(project.git ? [{ id: 'memory' as const, label: 'Memory', detail: fullPlaces(project.root) || undefined }, { id: 'config' as const, label: 'Config' }] : []),
           ...(project.git ? [{ id: 'step setup' as const, label: STEPS.setup.title, detail: 'config, checks, git hooks and CI' }] : []),
           { id: 'help', label: 'Help' },
           { id: 'quit', label: 'Quit' },
@@ -84,6 +86,36 @@ function Questions({ project, onPick, onBack }: { project: Project; onPick(id: s
         onPick={onPick}
         items={project.open.map((e) => ({ id: e.id, label: `${e.id} ${e.question}`, detail: e.answer ? 'answered in the file' : `${e.branch === PROJECT ? 'the documents' : e.branch}, ${e.blocks ? 'blocks' : e.sensitive ? `needed before the merge (${e.sensitive})` : `for now: ${e.now}`}` }))}
       />
+    </Screen>
+  );
+}
+
+const fullPlaces = (root: string) => {
+  const notes = listNotes(root);
+  return PLACES.filter((p) => isNear(notes, p)).map((p) => `${PLACE[p].title}: ${usedText(notes, p)}`).join('; ');
+};
+
+// The notes of both places; what the owner does with one goes through the same questions as in a run.
+function Notes({ root, onHelp, onBack }: { root: string; onHelp(): void; onBack(): void }) {
+  const [memory] = useState(() => openMemory(root));
+  const [{ view, notes: ui }] = useState(() => runView());
+  useSyncExternalStore(view.subscribe, view.version);
+  const [prompt] = view.prompts;
+  useInput((input, key) => {
+    if (key.escape || input === 'q') onBack();
+    if (input === '?') onHelp();
+  }, { isActive: !prompt });
+  if (prompt) return <Screen title="memory" keys={promptKeys(prompt)}>{prompt.list ? <PickList key={prompt.id} prompt={prompt} /> : <Question key={prompt.id} prompt={prompt} />}</Screen>;
+  const all = memory.list();
+  return (
+    <Screen title="memory" keys="↑↓ move  enter open  ? help  esc back">
+      <Menu
+        onPick={(id) => void (id ? editNote(ui, memory, all.find((n) => n.id === id)!) : newNote(ui, memory))}
+        items={[{ id: '', label: 'Add a note' }, ...all.map((n) => ({ id: n.id, label: n.rule, detail: [n.place === 'project' ? 'this project' : 'every project', n.date].filter(Boolean).join(', ') }))]}
+      >
+        {PLACES.map((p) => <Box key={p} flexShrink={0}><Dim>{PLACE[p].title} ({PLACE[p].shown}): {usedText(all, p)}</Dim></Box>)}
+        <Text> </Text>
+      </Menu>
     </Screen>
   );
 }
@@ -202,6 +234,8 @@ function Everything({ view }: { view: View }) {
   );
 }
 
+const promptKeys = (p: Prompt) => (p.long ? 'enter new line  ctrl+d send  esc back from an empty field' : p.list ? '↑↓ move  space on/off  a all  enter go on  esc stop' : '↑↓ or its key picks  enter sends  pgup/pgdn scroll');
+
 function Run({ view, branch, onHelp }: { view: View; branch: string; onHelp(): void }) {
   // The clock and the running times.
   useAnimation({ interval: 1000 });
@@ -213,6 +247,7 @@ function Run({ view, branch, onHelp }: { view: View; branch: string; onHelp(): v
       if (input === 'p') view.togglePause();
       if (input === 'v') setVerbose(!verbose);
       if (input === 'w') void view.toggleAway();
+      if (input === 'm') void view.remember();
       if (input === '?') onHelp();
     },
     { isActive: !prompt },
@@ -220,9 +255,9 @@ function Run({ view, branch, onHelp }: { view: View; branch: string; onHelp(): v
   const { state } = view;
   const limits = view.limits();
   const steps = state && progress(state);
-  const keys = prompt?.long ? 'enter new line  ctrl+d send  esc back from an empty field' : prompt?.list ? '↑↓ move  space on/off  a all  enter go on  esc stop' : prompt
-    ? '↑↓ or its key picks  enter sends  pgup/pgdn scroll'
-    : `${view.pausing ? 'pausing after this step  [p] go on' : '[p] pause'}  ${view.away ? 'you are away  [w] back' : '[w] away'}  [v] ${verbose ? 'less' : 'verbose'}  [?] help`;
+  const keys = prompt
+    ? promptKeys(prompt)
+    : `${view.pausing ? 'pausing after this step  [p] go on' : '[p] pause'}  ${view.away ? 'you are away  [w] back' : '[w] away'}  [m] remember  [v] ${verbose ? 'less' : 'verbose'}  [?] help`;
   return (
     <Screen title={branch} right={`${clock(Date.now())}  $${(state ? totalCost(state) : 0).toFixed(2)}`} keys={keys}>
       {state && !(short && prompt) && (
@@ -246,7 +281,7 @@ function Run({ view, branch, onHelp }: { view: View; branch: string; onHelp(): v
   );
 }
 
-const TITLES: Record<Page, string> = { report: 'report', memory: 'memory', config: 'config', help: 'help' };
+const TITLES: Record<Page, string> = { report: 'report', config: 'config', help: 'help' };
 
 function TextPage({ title, text, onBack, onLater }: { title: string; text: TextLine[]; onBack(): void; onLater?(): void }) {
   useInput((input, key) => {
@@ -292,8 +327,8 @@ export function App({ first, plan, load, start, startPlan, startAnswer, startPro
 
   useInput((input, key) => {
     if (key.ctrl && input === 'c') exit();
-    // The run screen has its own, because an answer can contain it.
-    if (input === '?' && where !== 'run') setHelp(true);
+    // The run and the memory have their own, because an answer can contain it.
+    if (input === '?' && where !== 'run' && where !== 'memory') setHelp(true);
   });
 
   async function begin(job: (ui: FullUi) => Promise<Outcome>, away?: Way) {
@@ -335,7 +370,6 @@ export function App({ first, plan, load, start, startPlan, startAnswer, startPro
   const { project } = context;
   const page = (name: Page): TextLine[] => {
     if (name === 'help') return markdownLines(HELP);
-    if (name === 'memory') return markdownLines(memoryText(project));
     if (name === 'config') return configText(project).split('\n').map((text) => (text.startsWith('## ') ? { text: text.slice(3), bold: true } : { text }));
     const result = outcome?.text.split('\n').map((text, i) => ({ text, bold: i === 0 })) ?? [];
     return outcome && !outcome.report ? result : [...result, { text: '' }, ...markdownLines(reportText(project))];
@@ -370,6 +404,7 @@ export function App({ first, plan, load, start, startPlan, startAnswer, startPro
           />
         )
         : where === 'questions' ? <Questions project={project} onPick={(id) => void begin((ui) => startAnswer(context, id, ui))} onBack={() => setWhere('home')} />
+        : where === 'memory' ? <Notes root={project.root} onHelp={() => setHelp(true)} onBack={() => setWhere('home')} />
         : where === 'run' ? <Run view={view!} branch={view!.state?.planning?.documents ? 'project' : view!.state?.branch || project.branch || 'project'} onHelp={() => setHelp(true)} />
         : <TextPage key={where} title={TITLES[where]} text={page(where)} onBack={() => (setOutcome(undefined), setWhere('home'))} onLater={where === 'config' ? () => void nextLater() : undefined} />}
     </Box>

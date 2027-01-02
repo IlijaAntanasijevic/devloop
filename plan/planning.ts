@@ -157,6 +157,7 @@ export async function planBranch(state: State, d: PlanDeps, skills: SkillsConfig
         }
         // They are in the rules now, so the plan does not repeat them.
         p.from = state.answers.length;
+        state.noted = state.answers.length;
       });
     }
     await once(c, 'draft', async () => {

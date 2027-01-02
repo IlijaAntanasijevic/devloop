@@ -101,3 +101,17 @@ export const judgeSchema = obj({
   summary: str,
   questions,
 });
+
+export const notesSchema = obj({
+  notes: {
+    type: 'array',
+    items: obj({
+      answer: { type: 'integer', description: 'The number of the answer it comes from.' },
+      rule: str,
+      reason: { type: 'string', description: 'Why, in one short sentence, or empty when the answer does not say it.' },
+      place: { type: 'string', enum: ['project', 'habits'] },
+      replaces: { type: 'string', description: 'The ID of the existing note this answer changes, or empty.' },
+    }),
+  },
+  cleanup: { type: 'array', items: obj({ ids: strs, rule: str, reason: str, why: str }) },
+});

@@ -48,6 +48,7 @@ const CLEAN: Record<string, Answer> = {
   'reviewer-arch': review(),
   judge: judgement(),
   command: {},
+  'note-taker': { notes: [], cleanup: [] },
 };
 
 type Owner = { asks?: string[]; replies?: Reply[]; confirms?: (true | string | null)[] };

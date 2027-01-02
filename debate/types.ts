@@ -1,5 +1,7 @@
+import type { Memory } from '../plan/memory.ts';
+
 // The CLI calls them as `devloop:<name>`.
-export type AgentName = 'implementer' | 'critic' | 'reviewer-security' | 'reviewer-arch' | 'judge' | 'planner' | 'docs-critic' | 'researcher';
+export type AgentName = 'implementer' | 'critic' | 'reviewer-security' | 'reviewer-arch' | 'judge' | 'planner' | 'docs-critic' | 'researcher' | 'note-taker';
 
 export type Finding = {
   id: string;
@@ -59,8 +61,8 @@ export type VerifyResult = { ok: boolean; output: string; log?: string; ms?: num
 
 export type AgentConfig = { model: string; effort: string };
 // One entry per agent; `command` is for /code-review and /security-review.
-// The agents of a planning job run on the planning model, so a profile does not name them.
-type Planners = 'planner' | 'docs-critic' | 'researcher';
+// The agents of a planning job run on the planning model and the note-taker on the judge's, so a profile does not name them.
+type Planners = 'planner' | 'docs-critic' | 'researcher' | 'note-taker';
 export type Profile = Record<Exclude<AgentName, Planners> | 'command', AgentConfig> & Partial<Record<Planners, AgentConfig>>;
 
 export type Tokens = { input: number; cacheRead: number; cacheWrite: number; output: number };
@@ -112,8 +114,8 @@ export type State = {
   planPath?: string;
   phase: Phase;
   round: number;
-  // Session per agent, phase and round: the latest cumulative cost the CLI reported, and what was already sent: skills, owner answers and the planner's introduction.
-  sessions: Record<string, { id: string; started: boolean; costUsd: number; tokens?: Tokens; skills: string[]; answers?: number; intro?: boolean }>;
+  // Session per agent, phase and round: the latest cumulative cost the CLI reported, and what was already sent: skills, owner answers, the planner's introduction and a hash of the notes.
+  sessions: Record<string, { id: string; started: boolean; costUsd: number; tokens?: Tokens; skills: string[]; answers?: number; intro?: boolean; notes?: string }>;
   rounds: RoundLog[];
   calls: CallLog[];
   owner: OwnerDecision[];
@@ -124,6 +126,8 @@ export type State = {
   stopReason?: string;
   planning?: Planning;
   late?: LateAnswer;
+  // The first answers, which are in the rules or were already offered as notes.
+  noted?: number;
 };
 
 // `done` holds the finished steps; `kept` the lines of Decisions the plan file already had; answers before `from` belong to the rules or an earlier plan.
@@ -192,6 +196,8 @@ export type Deps = {
     answer(id: string): string;
     close(id: string): void;
   };
+  // The notes of the owner; the same files go to every agent with its next call.
+  memory: Memory;
   // The owner is away: every question that does not block goes on the list this way.
   away?(): Way | undefined;
   // The latest usage limits the CLI reported; empty before the first call.
@@ -218,6 +224,8 @@ export type AgentCall = {
   readOnly?: boolean;
   // What the owner gave outside the project; the agent may read exactly that.
   sources?: Source[];
+  // The owner's notes, as text for the system prompt of a new session.
+  notes?: string;
 };
 
 // `costUsd` is the CLI's total for the whole session, earlier resumed runs included.

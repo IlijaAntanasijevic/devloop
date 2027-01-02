@@ -24,11 +24,11 @@ const agents = readdirSync(dir)
 const tools = (fm: Record<string, string>) => (fm.tools ?? '').split(',').map((t) => t.trim()).filter(Boolean);
 
 describe('agent definitions', () => {
-  it('has the five agents of the loop, the three of planning and pentest', () => {
+  it('has the five agents of the loop, the three of planning, the one for notes and pentest', () => {
     const names = agents.map((a) => a.fm.name).sort();
-    const expected = [...Object.keys(DEFAULTS.debate.profiles.max).filter((k) => k !== 'command'), 'planner', 'docs-critic', 'researcher', 'pentest'].sort();
+    const expected = [...Object.keys(DEFAULTS.debate.profiles.max).filter((k) => k !== 'command'), 'planner', 'docs-critic', 'researcher', 'note-taker', 'pentest'].sort();
     expect(names).toEqual(expected);
-    expect(names).toHaveLength(9);
+    expect(names).toHaveLength(10);
   });
 
   it.each(agents.map((a) => [a.file, a.fm] as const))('%s: name matches file and model is opus', (file, fm) => {
@@ -36,7 +36,7 @@ describe('agent definitions', () => {
     expect(fm.model).toBe('opus');
   });
 
-  const READ_ONLY = ['critic', 'reviewer-security', 'reviewer-arch', 'judge', 'planner', 'docs-critic', 'researcher'];
+  const READ_ONLY = ['critic', 'reviewer-security', 'reviewer-arch', 'judge', 'planner', 'docs-critic', 'researcher', 'note-taker'];
   it.each(READ_ONLY)('%s: read-only tools with StructuredOutput', (name) => {
     const t = tools(agents.find((x) => x.fm.name === name)!.fm);
     expect(t).toContain('StructuredOutput');
