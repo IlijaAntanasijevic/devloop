@@ -194,7 +194,7 @@ export async function debate(argv: string[], pluginRoot: string): Promise<number
   term.log(`Profile: ${state.profile}. ${Object.entries(state.agents).map(([name, a]) => `${name} ${a.model} ${a.effort}`).join(', ')}.`);
 
   const ui: Ui = { ...term, listen: (name) => ({ tool: (line) => term.activity(`${name}: ${line}`) }) };
-  const { code, text } = await run(p, state, { pluginRoot, keepAwake: p.cfg.debate.keepAwake, effort, securityEffort }, ui);
+  const { code, text } = await run(p, state, { pluginRoot, keepAwake: p.cfg.debate.keepAwake, showCost: p.cfg.debate.showCost, effort, securityEffort }, ui);
   term.close();
   console.log(`\n${text}`);
   return code;

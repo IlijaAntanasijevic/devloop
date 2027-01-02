@@ -49,6 +49,17 @@ describe('a new plan', () => {
     expect(branch(dir)).toBe('main');
   });
 
+  it('shows the cost only when the run says so', async () => {
+    const logs = async (showCost: boolean) => {
+      const p = await project(repo());
+      const { ui, seen } = owner({ asks: ['n'] });
+      await newPlan(p, job(p, 'feat/invoice-list'), { ...o, showCost }, ui);
+      return seen.logs.join();
+    };
+    expect(await logs(false)).not.toContain('$');
+    expect(await logs(true)).toContain('left · $0.00');
+  });
+
   it('the owner reads the plan and asks for a change; a plan without a section goes back to the planner', async () => {
     const dir = repo();
     agents.script['planner: change'] = { plan: '## Rules\n\n- x', ...none };

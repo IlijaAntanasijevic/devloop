@@ -159,7 +159,7 @@ export type FullUi = Ui & {
   write(title: string, hint: string): Promise<string | null>;
   pick(title: string, text: string, items: Choosable[], sum?: (chosen: number[]) => string): Promise<number[] | null>;
 };
-export type RunOptions = { pluginRoot: string; keepAwake: boolean; effort?: Effort; securityEffort?: Effort };
+export type RunOptions = { pluginRoot: string; keepAwake: boolean; showCost: boolean; effort?: Effort; securityEffort?: Effort };
 // `report`: a debate ran, so its report belongs under the text. `plan` is a plan ready for its debate, on its branch.
 export type Outcome = { code: number; text: string; report?: boolean; plan?: string };
 
@@ -168,6 +168,7 @@ export const WAYS: Way[] = ['recommendation', 'leave-out'];
 // Connects a state to the agents, the project's files and the owner, for the time of `work`.
 export async function withDeps<T>(p: Project, state: State, o: RunOptions, ui: Ui, save: (s: State) => void, work: (deps: Deps) => Promise<T>): Promise<T> {
   const { root, cfg } = p;
+  state.showCost = o.showCost;
   const calls = new AbortController();
   let limits: Limits = {};
   const callAgent = callClaude(root, { pluginDir: o.pluginRoot, effortAll: o.effort, securityEffort: o.securityEffort, signal: calls.signal }, (name) => ({

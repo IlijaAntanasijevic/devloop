@@ -27,6 +27,7 @@ export function newState(plan: string, branch: string, o: Start = {}): State {
 }
 
 export const totalCost = (s: State) => Object.values(s.sessions).reduce((sum, x) => sum + x.costUsd, 0);
+export const costText = (s: State) => (s.showCost ? `$${totalCost(s).toFixed(2)}` : '');
 
 // Steps of a round that ends clean; review with findings adds the author's fix, verify and the judge.
 const IMPLEMENTATION_STEPS: (keyof RoundLog)[] = ['implementer', 'verify', 'critic'];
@@ -68,7 +69,7 @@ export function statusLine(s: State, key: string, limits: Limits = {}): string {
   const { done, remaining, percent } = progress(s);
   const n = roundIn(s);
   const round = s.phase === 'planning' ? '' : s.phase === 'tools' ? `, round ${n}` : n <= s.maxRounds ? `, round ${n} of at most ${s.maxRounds}` : `, round ${n}, extra`;
-  return `[${percent}%] ${PHASE[s.phase]}${round}: ${key} · step ${done + 1}, at least ${remaining - 1} left · ${[`$${totalCost(s).toFixed(2)}`, limitsText(limits)].filter(Boolean).join(' · ')}`;
+  return [`[${percent}%] ${PHASE[s.phase]}${round}: ${key} · step ${done + 1}, at least ${remaining - 1} left`, costText(s), limitsText(limits)].filter(Boolean).join(' · ');
 }
 
 export type Ctx = { state: State; planPaths: string[]; deps: Deps; skills: SkillsConfig; gateLock: Promise<void>; weeklyAsked?: boolean };
@@ -353,9 +354,12 @@ async function budget(c: Ctx) {
   if (c.state.stopReason) throw new Stop(c.state.stopReason);
   const total = totalCost(c.state);
   if (total < c.state.nextBudgetAskUsd) return;
-  const a = await c.deps.ask(`The estimated cost of this feature is $${total.toFixed(2)}. Continue?`, { y: 'yes, continue', n: 'no, stop' });
-  c.state.owner.push({ phase: c.state.phase, round: c.state.round, id: 'budget', choice: a === 'y' ? 'continue' : 'stop', note: `$${total.toFixed(2)}` });
-  if (a !== 'y') throw new Stop((c.state.stopReason = `budget: $${total.toFixed(2)}`));
+  // With the cost hidden the steps still pass, so turning it on later does not ask about the past.
+  if (c.state.showCost) {
+    const a = await c.deps.ask(`The estimated cost of this feature is $${total.toFixed(2)}. Continue?`, { y: 'yes, continue', n: 'no, stop' });
+    c.state.owner.push({ phase: c.state.phase, round: c.state.round, id: 'budget', choice: a === 'y' ? 'continue' : 'stop', note: `$${total.toFixed(2)}` });
+    if (a !== 'y') throw new Stop((c.state.stopReason = `budget: $${total.toFixed(2)}`));
+  }
   while (c.state.nextBudgetAskUsd <= total) c.state.nextBudgetAskUsd += c.state.budgetStepUsd;
   await c.deps.save(c.state);
 }

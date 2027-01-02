@@ -105,6 +105,8 @@ export type State = {
   project: string;
   maxRounds: number;
   budgetStepUsd: number;
+  // The owner's choice for this run; a state from an older devloop has none.
+  showCost?: boolean;
   profile: string;
   // The profile's table, fixed at the start; the switch to Opus changes it.
   agents: Profile;

@@ -17,11 +17,11 @@ import { concerns, planWaits } from '../plan/questions.ts';
 export type Plan = { path: string; text: string };
 export type Flags = { profile?: string; effort?: Effort; securityEffort?: Effort };
 export type Context = { project: Project; plans: Plan[]; flags: Flags };
-export type Choice = { resume: boolean; plan: string; profile: string; agents: Profile; budgetStepUsd: number; keepAwake: boolean; away: Way | '' };
+export type Choice = { resume: boolean; plan: string; profile: string; agents: Profile; budgetStepUsd: number; showCost: boolean; keepAwake: boolean; away: Way | '' };
 
 const AGENTS = ['implementer', 'critic', 'reviewer-security', 'reviewer-arch', 'judge', 'command'] as const;
 type Agent = (typeof AGENTS)[number];
-export type Field = 'debate' | 'plan' | 'profile' | `${Agent}.model` | `${Agent}.effort` | 'budget' | 'awake' | 'away' | 'start';
+export type Field = 'debate' | 'plan' | 'profile' | `${Agent}.model` | `${Agent}.effort` | 'cost' | 'budget' | 'awake' | 'away' | 'start';
 export type Line<F extends string = Field> = { label: string; fields: { field: F; value: string; fixed?: boolean }[] };
 
 const AWAY: (Way | '')[] = ['', 'recommendation', 'leave-out'];
@@ -34,7 +34,7 @@ const next = <T>(list: readonly T[], now: T, by: 1 | -1) => list[(list.indexOf(n
 
 // A stopped debate cannot go on, so only a new one is offered.
 export const resumable = (p: Project) => (p.saved && p.saved.phase !== 'stopped' ? p.saved : undefined);
-export const savedText = (s: State) => `${PHASE[s.phase]}, round ${s.round}, $${totalCost(s).toFixed(2)}`;
+export const savedText = (s: State, showCost: boolean) => `${PHASE[s.phase]}, round ${s.round}${showCost ? `, $${totalCost(s).toFixed(2)}` : ''}`;
 
 // The last choice in this project, next to the debates and out of git. A plan belongs to its branch.
 type Remembered = Omit<Choice, 'resume' | 'agents' | 'away'> & { branch: string; agents?: Profile };
@@ -71,6 +71,7 @@ export function firstChoice(c: Context, resume = resumable(c.project) !== undefi
     profile,
     agents: structuredClone((!c.flags.profile && last.agents) || profilesOf(c)[profile]),
     budgetStepUsd: last.budgetStepUsd ?? cfg.debate.budgetStepUsd,
+    showCost: last.showCost ?? cfg.debate.showCost,
     keepAwake: last.keepAwake ?? cfg.debate.keepAwake,
     away: '',
   };
@@ -97,11 +98,12 @@ export function lines(c: Context, x: Choice): Line[] {
     ],
   });
   return [
-    ...(saved ? [{ label: 'debate', fields: [{ field: 'debate' as const, value: x.resume ? `resume: ${savedText(saved)}` : 'new, replaces the saved one' }] }] : []),
+    ...(saved ? [{ label: 'debate', fields: [{ field: 'debate' as const, value: x.resume ? `resume: ${savedText(saved, x.showCost)}` : 'new, replaces the saved one' }] }] : []),
     { label: 'plan', fields: [{ field: 'plan', value: x.resume ? 'the plan of the saved debate' : x.plan || 'none found', fixed: x.resume }] },
     { label: 'profile', fields: [{ field: 'profile', value: profileLabel(c, x) }] },
     ...AGENTS.map(agent),
-    { label: 'ask about cost every', fields: [{ field: 'budget', value: `$${x.budgetStepUsd}` }] },
+    { label: 'show the cost at API prices', fields: [{ field: 'cost', value: x.showCost ? 'yes' : 'no' }] },
+    ...(x.showCost ? [{ label: 'ask about cost every', fields: [{ field: 'budget' as const, value: `$${x.budgetStepUsd}` }] }] : []),
     { label: 'keep the computer awake', fields: [{ field: 'awake', value: x.keepAwake ? 'yes' : 'no' }] },
     { label: 'questions that can wait', fields: [{ field: 'away', value: WAY_TEXT[x.away] }] },
     { label: '', fields: [{ field: 'start', value: x.resume ? 'Resume the debate' : 'Start the debate' }] },
@@ -125,7 +127,7 @@ export const waitsFor = (c: Context, x: Choice) => (x.resume ? [] : touching(c, 
 
 export function change(c: Context, x: Choice, field: Field, by: 1 | -1): Choice {
   if (field === 'start' || lines(c, x).some((l) => l.fields.some((f) => f.field === field && f.fixed))) return x;
-  if (field === 'debate') return { ...firstChoice(c, !x.resume), plan: x.plan, keepAwake: x.keepAwake, away: x.away };
+  if (field === 'debate') return { ...firstChoice(c, !x.resume), plan: x.plan, showCost: x.showCost, keepAwake: x.keepAwake, away: x.away };
   if (field === 'plan') return { ...x, plan: next(c.plans.map((p) => p.path), x.plan, by) ?? '' };
   if (field === 'profile') {
     const profile = next(Object.keys(profilesOf(c)), x.profile, by);
@@ -133,6 +135,7 @@ export function change(c: Context, x: Choice, field: Field, by: 1 | -1): Choice 
   }
   if (field === 'budget') return { ...x, budgetStepUsd: Math.max(BUDGET_STEP, x.budgetStepUsd + by * BUDGET_STEP) };
   if (field === 'away') return { ...x, away: next(AWAY, x.away, by) };
+  if (field === 'cost') return { ...x, showCost: !x.showCost };
   if (field === 'awake') return { ...x, keepAwake: !x.keepAwake };
   const [agent, key] = field.split('.') as [Agent, 'model' | 'effort'];
   const value = next<string>(key === 'model' ? models(c, x.agents[agent].model) : EFFORT_LEVELS, x.agents[agent][key], by);

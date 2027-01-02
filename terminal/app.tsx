@@ -8,7 +8,7 @@ import { Box, Text, render, useAnimation, useApp, useInput, useWindowSize } from
 import type { DOMElement } from 'ink';
 import { useRef, useState, useSyncExternalStore } from 'react';
 import { clock, dateTime } from '../debate/limits.ts';
-import { progress, roundIn, totalCost } from '../debate/loop.ts';
+import { costText, progress, roundIn } from '../debate/loop.ts';
 import { readCli, run } from '../debate/main.ts';
 import { openProject, unknownProfile } from '../debate/project.ts';
 import type { FullUi, Outcome, Project, Ui } from '../debate/project.ts';
@@ -41,14 +41,14 @@ type Pick = Where | 'resume' | 'new' | 'go on' | 'idea' | `step ${Step}` | 'quit
 
 const Problem = ({ text }: { text: string }) => <Box flexShrink={0} marginBottom={1} paddingX={1} backgroundColor={C.turn}><Text color={C.onTurn}>! {text}</Text></Box>;
 
-function Home({ project, go }: { project: Project; go(to: Pick): void }) {
+function Home({ project, showCost, go }: { project: Project; showCost: boolean; go(to: Pick): void }) {
   const saved = resumable(project);
   const active = saved && saved.phase !== 'done';
   const answered = project.open.filter((e) => e.answer).length;
   const start = project.problem
     ? []
     : [
-        ...(active ? [{ id: 'resume' as const, label: 'Resume the debate', detail: savedText(saved) }] : []),
+        ...(active ? [{ id: 'resume' as const, label: 'Resume the debate', detail: savedText(saved, showCost) }] : []),
         { id: 'new' as const, label: 'New debate', detail: active ? 'replaces the saved one' : undefined },
       ];
   useInput((input) => input === 'q' && go('quit'));
@@ -259,7 +259,7 @@ function Run({ view, branch, onHelp }: { view: View; branch: string; onHelp(): v
     ? promptKeys(prompt)
     : `${view.pausing ? 'pausing after this step  [p] go on' : '[p] pause'}  ${view.away ? 'you are away  [w] back' : '[w] away'}  [m] remember  [v] ${verbose ? 'less' : 'verbose'}  [?] help`;
   return (
-    <Screen title={branch} right={`${clock(Date.now())}  $${(state ? totalCost(state) : 0).toFixed(2)}`} keys={keys}>
+    <Screen title={branch} right={[clock(Date.now()), state && costText(state)].filter(Boolean).join('  ')} keys={keys}>
       {state && !(short && prompt) && (
         <Box flexDirection="column" flexShrink={0} marginBottom={short ? 0 : 1}>
           <Box flexWrap="wrap" columnGap={3}>
@@ -378,7 +378,7 @@ export function App({ first, plan, load, start, startPlan, startAnswer, startPro
   return (
     <Box flexDirection="column" width={columns} height={rows} overflow="hidden" backgroundColor={C.page} paddingX={1}>
       {helpOpen ? <TextPage title={TITLES.help} text={page('help')} onBack={() => setHelp(false)} />
-        : where === 'home' ? <Home project={project} go={go} />
+        : where === 'home' ? <Home project={project} showCost={firstChoice(context).showCost} go={go} />
         : where === 'setup' ? (
           <Settings
             title={`${project.branch}  settings`} keys="↑↓ move  ←→ change  tab model/effort  enter start  esc back"
@@ -472,14 +472,14 @@ export async function app(argv: string[] | null, pluginRoot: string): Promise<nu
     running = false;
     return last;
   }
-  const options = (keepAwake: boolean) => ({ pluginRoot, keepAwake, effort: flags.effort, securityEffort: flags.securityEffort });
+  const options = ({ keepAwake, showCost }: Choice) => ({ pluginRoot, keepAwake, showCost, effort: flags.effort, securityEffort: flags.securityEffort });
   // The effort of the command line is for a debate; planning has its own on the screen.
-  const planning = (c: Context) => ({ pluginRoot, keepAwake: c.project.cfg.debate.keepAwake });
+  const planning = (c: Context) => ({ pluginRoot, keepAwake: c.project.cfg.debate.keepAwake, showCost: firstChoice(c).showCost });
   const jobs: Omit<AppProps, 'first' | 'plan' | 'load'> = {
     start: (c, choice, ui) =>
       job(() => {
         remember(c, choice);
-        return run(c.project, toState(c, choice, pluginRoot), options(choice.keepAwake), ui);
+        return run(c.project, toState(c, choice, pluginRoot), options(choice), ui);
       }),
     startPlan: (c, what, ui) => job(() => (typeof what === 'string' ? continuePlan(c.project, what, planning(c), ui) : newPlan(c.project, what, planning(c), ui))),
     startAnswer: (c, id, ui) => job(() => (c.project.open.find((e) => e.id === id)?.branch === PROJECT ? answerInDocuments : answerQuestion)(c.project, id, planning(c), ui)),

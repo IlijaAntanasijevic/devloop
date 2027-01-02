@@ -1,6 +1,6 @@
 import { QUESTIONS_FILE, isTemporary } from '../plan/questions.ts';
 import type { OpenQuestion } from '../plan/questions.ts';
-import { totalCost } from './loop.ts';
+import { costText } from './loop.ts';
 import { PHASE } from './types.ts';
 import type { Finding, RoundLog, State } from './types.ts';
 const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
@@ -12,7 +12,7 @@ function findingsTable(f: Finding[]): string {
     .join('\n');
 }
 
-function round(r: RoundLog): string {
+function round(r: RoundLog, showCost?: boolean): string {
   const out = [`### ${PHASE[r.phase]}, round ${r.round}`];
   if (r.critic) out.push(`**Critic:** ${r.critic.summary}`, findingsTable(r.critic.findings));
   if (r.security) out.push(`**Security:** ${r.security.summary}`, findingsTable(r.security.findings));
@@ -27,7 +27,7 @@ function round(r: RoundLog): string {
   if (r.judge)
     out.push(`**Judge:** ${r.judge.summary}`, ['| ID | Decision | Blocks | Reason |', '|---|---|---|---|'].concat(r.judge.decisions.map((d) => `| ${d.id}${d.duplicateOf ? ` (= ${d.duplicateOf})` : ''} | ${d.verdict} | ${d.blocking ? 'yes' : 'no'} | ${cell(d.reason)} |`)).join('\n'));
   if (r.verify) out.push(`**Verify:** ${r.verify.ok ? 'green' : 'red'}`);
-  if (r.costAfterUsd !== undefined) out.push(`Estimated cost by the end of the round: $${r.costAfterUsd.toFixed(2)}`);
+  if (showCost && r.costAfterUsd !== undefined) out.push(`Estimated cost by the end of the round: $${r.costAfterUsd.toFixed(2)}`);
   return out.join('\n\n');
 }
 
@@ -67,10 +67,10 @@ export function renderReport(s: State, open: OpenQuestion[] = []): string {
     : '_The agents had no questions._';
   return [
     '## Debate report',
-    `Branch \`${s.branch}\` · outcome: **${PHASE[s.phase]}**${s.stopReason ? ` (${s.stopReason})` : ''} · profile: ${s.profile} · estimated cost: $${totalCost(s).toFixed(2)}`,
+    `Branch \`${s.branch}\` · outcome: **${PHASE[s.phase]}**${s.stopReason ? ` (${s.stopReason})` : ''} · profile: ${s.profile}${s.showCost ? ` · estimated cost: ${costText(s)}` : ''}`,
     ...(s.switched ? [`The implementer switched from ${s.switched.from} to opus after critic round ${s.switched.round}, because blocking findings were left.`] : []),
     ...(open.length ? ['### Open questions', ...openText(open)] : []),
-    ...s.rounds.map(round),
+    ...s.rounds.map((r) => round(r, s.showCost)),
     '### Owner decisions in the terminal',
     owner,
     '### Agent questions and owner answers',
