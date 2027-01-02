@@ -21,6 +21,8 @@ async function run(opts: Opts = {}, state: State = newState('PLAN', 'feat/x')) {
   return { ...h, state: result };
 }
 
+const shown = (): State => ({ ...newState('PLAN', 'feat/x'), showCost: true });
+
 // Critic that always has the same blocking findings.
 const stubborn = (...ids: string[]) => () => ok(review(...ids.map((id) => finding(id, true))));
 
@@ -37,7 +39,7 @@ describe('limits and project from the config', () => {
   });
 
   it('a 10 $ budget step asks at 10', async () => {
-    const r = await run({ agents: { [IMPL]: [ok(impl()), ok(impl(), 10)] }, asks: ['n'] }, newState('PLAN', 'feat/x', { budgetStepUsd: 10 }));
+    const r = await run({ agents: { [IMPL]: [ok(impl()), ok(impl(), 10)] }, asks: ['n'] }, { ...newState('PLAN', 'feat/x', { budgetStepUsd: 10 }), showCost: true });
     expect(r.questions[0].question).toContain('10.00');
   });
 
@@ -353,7 +355,7 @@ describe('budget', () => {
   });
 
   it("asks before the next call once the total reaches 30; 'n' stops before that call", async () => {
-    const r = await run({ agents: { [IMPL]: [ok(impl()), ok(impl(), 30)] }, asks: ['n'] });
+    const r = await run({ agents: { [IMPL]: [ok(impl()), ok(impl(), 30)] }, asks: ['n'] }, shown());
     expect(r.events).toEqual([`call:${IMPL}`, `call:${IMPL}`, 'verify', 'ask']);
     expect(r.questions[0].question).toContain('30.00');
     expect(Object.keys(r.questions[0].choices)).toEqual(['y', 'n']);
@@ -370,7 +372,7 @@ describe('budget', () => {
         [CRITIC]: [ok(review(finding('C-1')), 20), ok(review(), 5)],
       },
       asks: ['y', 'y'],
-    });
+    }, shown());
     expect(r.state.phase).toBe('done');
     expect(r.questions).toHaveLength(2);
     expect(r.questions[0].question).toContain('30.00');
@@ -388,8 +390,19 @@ describe('budget', () => {
     const r = await run({
       agents: { [IMPL]: [ok(impl(), 1), ok(impl(), 1), ok(impl(), 1)], [CRITIC]: [ok(review(), 29)] },
       asks: ['y', 'y', 'y'],
-    });
+    }, shown());
     expect(r.questions).toHaveLength(1);
+  });
+
+  it('with the cost hidden, the default, it never asks or shows the cost, and turning it on later does not ask about the past', async () => {
+    const r = await run({ agents: { [IMPL]: [ok(impl()), ok(impl(), 70), ok(impl())] } });
+    expect(r.state.phase).toBe('done');
+    expect(r.questions).toEqual([]);
+    expect(r.state.nextBudgetAskUsd).toBe(90);
+    expect([...r.logs, renderReport(r.state)].join()).not.toMatch(/\$\d|estimated cost/i);
+    const report = renderReport({ ...r.state, showCost: true });
+    expect(report).toContain('estimated cost: $70.00');
+    expect(report).toContain('Estimated cost by the end of the round: $70.00');
   });
 });
 
@@ -535,7 +548,7 @@ describe('status line', () => {
 
   it('a fresh debate is at 0 % with the nine steps of a clean run ahead', () => {
     expect(progress(newState('p', 'b'))).toEqual({ done: 0, remaining: 9, percent: 0 });
-    expect(statusLine(newState('p', 'b'), 'implementer')).toBe('[0%] Implementation, round 1 of at most 3: implementer · step 1, at least 8 left · $0.00');
+    expect(statusLine(newState('p', 'b'), 'implementer')).toBe('[0%] Implementation, round 1 of at most 3: implementer · step 1, at least 8 left');
   });
 
   it('a clean run logs every step, never goes back and ends at 100 %', async () => {
@@ -567,7 +580,7 @@ describe('status line', () => {
   });
 
   it('counts the cost spent so far', async () => {
-    const r = await run({ agents: { [IMPL]: [ok(impl(), 2), ok(impl(), 3), ok(impl(), 3)] } });
+    const r = await run({ agents: { [IMPL]: [ok(impl(), 2), ok(impl(), 3), ok(impl(), 3)] } }, shown());
     expect(r.logs[1]).toMatch(/· \$3\.00$/); // verify, after the implementer
   });
 });

@@ -29,7 +29,7 @@ const value = (c: Context, x: ReturnType<typeof firstChoice>, field: string) => 
 describe('settings before a run', () => {
   it('start from the config, with the plan named after the branch', () => {
     const c = context();
-    expect(firstChoice(c)).toEqual({ resume: false, plan: 'docs/plans/feat/a-b.md', profile: 'balanced', agents: profiles.balanced, budgetStepUsd: 30, keepAwake: true, away: '' });
+    expect(firstChoice(c)).toEqual({ resume: false, plan: 'docs/plans/feat/a-b.md', profile: 'balanced', agents: profiles.balanced, budgetStepUsd: 30, showCost: false, keepAwake: true, away: '' });
     expect(firstChoice(c, false, 'new.md').plan).toBe('new.md');
   });
 
@@ -37,10 +37,10 @@ describe('settings before a run', () => {
     const c = context();
     let x = change(c, firstChoice(c), 'profile', 1);
     x = change(c, change(c, change(c, x, 'critic.model', 1), 'budget', 1), 'awake', 1);
-    x = change(c, x, 'plan', 1);
+    x = change(c, change(c, x, 'plan', 1), 'cost', 1);
     remember(c, x);
     expect(firstChoice(c)).toEqual(x);
-    expect(x).toMatchObject({ plan: 'new.md', profile: 'max', budgetStepUsd: 35, keepAwake: false, agents: { critic: { model: 'fable', effort: 'xhigh' } } });
+    expect(x).toMatchObject({ plan: 'new.md', profile: 'max', budgetStepUsd: 35, showCost: true, keepAwake: false, agents: { critic: { model: 'fable', effort: 'xhigh' } } });
     const other = { ...c, project: { ...c.project, branch: 'feat/other-one' } };
     expect(firstChoice({ ...other, plans: [c.plans[1], c.plans[0]] }).plan).toBe('docs/plans/feat/a-b.md');
     // The command line wins.
@@ -68,6 +68,17 @@ describe('settings before a run', () => {
     expect(x.budgetStepUsd).toBe(5);
     // The defaults themselves are never touched.
     expect(profiles.balanced.judge.effort).toBe('high');
+  });
+
+  it('the cost and its step are hidden until the owner turns the cost on', () => {
+    const c = context({ saved: saved() });
+    const x = firstChoice(c);
+    expect(value(c, x, 'debate')).toBe('resume: Review, round 2');
+    expect(value(c, x, 'budget')).toBeUndefined();
+    const on = change(c, x, 'cost', 1);
+    expect(value(c, on, 'debate')).toBe('resume: Review, round 2, $47.00');
+    expect(value(c, on, 'budget')).toBe('$30');
+    expect(firstChoice({ ...c, project: { ...c.project, cfg: { ...DEFAULTS, debate: { ...DEFAULTS.debate, showCost: true } } } }).showCost).toBe(true);
   });
 
   it('--effort and --security-effort show in the table and cannot be changed there', () => {

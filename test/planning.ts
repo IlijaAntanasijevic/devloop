@@ -78,7 +78,7 @@ export function owner({ asks = [], replies = [], confirms = [] }: Owner = {}) {
 
 const ROADMAP = '# Roadmap\n\n## Phase 1: invoices\n\n| Branch | What |\n|---|---|\n| `feat/invoice-list` | List |\n| `feat/invoice-export` | Export |\n';
 export const CONFIG = { verify: 'true', language: { documents: 'English', questions: 'English' } };
-export const o = { pluginRoot: fileURLToPath(new URL('..', import.meta.url)), keepAwake: false };
+export const o = { pluginRoot: fileURLToPath(new URL('..', import.meta.url)), keepAwake: false, showCost: false };
 export const agent = { model: 'opus', effort: 'high' };
 
 export function repo(config: object = CONFIG) {

@@ -9,7 +9,7 @@ devloop helps with spec-driven development. You write down what a branch must do
 - **You decide, mostly before the work starts.** devloop plans the branch with you and asks what would stop the agents later, with a recommendation and the consequences. You can ask back, or answer later while the work goes on. The agents never commit, push or merge.
 - **Your tests have the last word.** A debate does not end as done while the project's `verify` command fails.
 - **Less waiting and babysitting.** You can pause and resume. When the 5-hour usage limit is reached, the debate waits for the reset and continues the same step.
-- **Known cost.** Three profiles choose the models. The screen shows the estimated cost and the limits, and `devloop stats` shows which agent spent what.
+- **Known cost.** Three profiles choose the models. The screen shows the limits, and `devloop stats` shows which agent spent what. The cost is an estimate at API prices, which you do not pay on a Claude subscription, so the screen and the report show it only if you turn it on (`debate.showCost`).
 - **A protected main branch.** Hooks block commits and pushes to it, and checks cover commit messages, branch names, pinned CI actions and destructive SQL migrations.
 
 **How one branch goes**
@@ -95,8 +95,8 @@ After the installation, in a Claude session of the project: `/devloop:init`.
 `devloop` takes over the window and gives it back on exit, also after an error.
 
 - **First screen**: resume the saved debate or start a new one, a new or unfinished plan, a new or unfinished project, open questions, a change of the idea, last report, memory, config, setup, help. Project skills and start files are there while the project has none. If a debate cannot start in this project, it says why; planning also works on the main branch, and a new project also in a folder without git.
-- **Settings**, before every run: the plan (every markdown file with the plan's sections is offered), profile, model and effort per agent, the cost step, keep-awake and what happens with your questions while you are away. The last choice is kept in `<debate.dir>/setup.json`; command line options win over it.
-- **Run**: the phases, what every agent does now, finished steps, cost and usage limits. `p` finishes the current step, saves and stops; `v` shows everything the agent does; `w` says that you go away; `m` remembers a rule while the agents go on; `?` is the help. `ctrl+c` stops at once, and the interrupted step is repeated after a resume.
+- **Settings**, before every run: the plan (every markdown file with the plan's sections is offered), profile, model and effort per agent, whether the cost is shown and its step, keep-awake and what happens with your questions while you are away. The last choice is kept in `<debate.dir>/setup.json`; command line options win over it.
+- **Run**: the phases, what every agent does now, finished steps, usage limits and, if you turned it on, the cost. `p` finishes the current step, saves and stops; `v` shows everything the agent does; `w` says that you go away; `m` remembers a rule while the agents go on; `?` is the help. `ctrl+c` stops at once, and the interrupted step is repeated after a resume.
 - **Questions**: an arrow, number or letter picks an answer and enter sends it. Nothing is picked in advance. `o` is your own answer, `a` asks the agent back and `l` answers later. In a long text enter makes a new line and `ctrl+d` sends it; in a list space turns a line on or off.
 - **Memory** adds, changes, moves and removes [notes](#memory).
 
@@ -222,7 +222,8 @@ Every field is optional. Process values have defaults; project values have none 
 | `questions.later` | none | What "answer later" does: `recommendation`, `leave-out`, or ask every time |
 | `skills.base` | implementer: `devloop:code-quality`; critic: `devloop:security-privacy` and `devloop:code-quality`; reviewer-security: `devloop:security-privacy`; reviewer-arch: `devloop:quality-ops` and `devloop:code-quality` | Skills an agent always gets |
 | `skills.byPath` | none | `[{ "pattern": "<regex>", "skills": [...] }]`: the implementer and the critic get skills by the paths in the plan and the diff |
-| `debate.maxRounds`, `debate.budgetStepUsd` | `3`, `30` | Rounds per phase before the owner is asked; the cost step after which the script asks "Continue?" |
+| `debate.maxRounds`, `debate.budgetStepUsd` | `3`, `30` | Rounds per phase before the owner is asked; the cost step after which the script asks "Continue?", only with `debate.showCost` |
+| `debate.showCost` | `false` | Show the estimated cost at API prices on the screen and in the report, and ask at every cost step. The settings before a run change it for this computer; `devloop stats` always shows the cost |
 | `debate.profile` | `balanced` | The profile when `--profile` is not given |
 | `debate.profiles` | the table above | `{ "balanced": { "critic": { "model": "opus", "effort": "xhigh" } } }` changes one value; `command` is for `/code-review` and `/security-review` |
 | `debate.keepAwake` | `true` | Keep the computer awake during a debate |

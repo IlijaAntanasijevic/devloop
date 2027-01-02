@@ -37,6 +37,8 @@ export const DEFAULTS = {
   debate: {
     maxRounds: 3,
     budgetStepUsd: 30,
+    // An estimate at API prices, which nobody pays on a subscription; without it there is no question every `budgetStepUsd` either.
+    showCost: false,
     profile: 'balanced',
     // `command` is for /code-review and /security-review.
     profiles: {
